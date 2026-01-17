@@ -1,10 +1,13 @@
-from bencoding.bencode import (
+from bencoding.decode import (
+    bdecode,
+    decode_file,
+)
+from bencoding.encode import bencode
+from bencoding.typedefs import (
     Bencode,
     BencodeDict,
     BencodeList,
     BencodePrimitives,
-    bdecode,
-    decode_file,
 )
 
 __all__ = [
@@ -13,5 +16,6 @@ __all__ = [
     "BencodeList",
     "BencodePrimitives",
     "bdecode",
+    "bencode",
     "decode_file",
 ]

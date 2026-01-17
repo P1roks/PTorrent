@@ -1,9 +1,7 @@
 from pathlib import Path
 
-type BencodePrimitives = int | bytes
-type BencodeList = list[BencodePrimitives | BencodeDict | BencodeList]
-type BencodeDict = dict[bytes, BencodePrimitives | BencodeDict | BencodeList]
-type Bencode = BencodePrimitives | BencodeList | BencodeDict
+from bencoding.typedefs import Bencode, BencodeDict, BencodeList
+
 
 class BencodeDecoder:
     def __init__(self, data: bytes) -> None:
