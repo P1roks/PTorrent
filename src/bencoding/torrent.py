@@ -1,5 +1,4 @@
 import hashlib
-
 from dataclasses import dataclass
 from typing import Any, Self
 
@@ -73,7 +72,7 @@ class Info:
 class Torrent:
     info: Info
     announce: bytes
-    info_hash: bytes 
+    info_hash: bytes
     announce_list: list[list[bytes]] | None = None
     creation_date: int | None = None
     created_by: bytes | None = None
