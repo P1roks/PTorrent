@@ -6,7 +6,6 @@ import urllib.parse
 from construct import ConstructError
 
 from bencoding import bdecode
-from bittorrent_client.torrent import Torrent
 from bittorrent_client.structs import (
     PeersList,
     UDPAnnounceReq,
@@ -14,6 +13,7 @@ from bittorrent_client.structs import (
     UDPConnectReq,
     UDPConnectResp,
 )
+from bittorrent_client.torrent import Torrent
 
 
 class UDPTrackerProtocol(asyncio.DatagramProtocol):
@@ -170,7 +170,7 @@ class TrackerManager:
             return []
 
     # Some functions are better as unbroken monoliths
-    async def __request_udp_tracker(self, url: str) -> list[tuple[str, int]]: #noqa: PLR0911, C901
+    async def __request_udp_tracker(self, url: str) -> list[tuple[str, int]]: #noqa: PLR0911, PLR0912, C901
         print(f"Querying: {url}")
         transport = None
 

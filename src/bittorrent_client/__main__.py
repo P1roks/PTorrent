@@ -1,13 +1,12 @@
 import asyncio
-from pathlib import Path
-from bencoding import decode_file
+import sys
 from argparse import ArgumentParser
-from bencoding import decode_file
-from bittorrent_client.torrent import to_torrent
-from bencoding.typedefs import BencodeDict
-from bittorrent_client.tracker_manager import TrackerManager
-from sys import exit
+from pathlib import Path
 
+from bencoding import decode_file
+from bencoding.typedefs import BencodeDict
+from bittorrent_client.torrent import to_torrent
+from bittorrent_client.tracker_manager import TrackerManager
 from bittorrent_client.util import generate_peer_id
 
 
@@ -19,7 +18,7 @@ def handle_file(file: Path) -> BencodeDict:
     content = decode_file(file)
     if not isinstance(content, dict):
         err_msg = "Invalid torrent file"
-        raise ValueError(err_msg)
+        raise TypeError(err_msg)
 
     return content
 
@@ -32,7 +31,7 @@ async def main() -> None:
         torrent = to_torrent(handle_file(parser.parse_args().torrent_file))
     except (ValueError, TypeError) as err:
         print(f"ERROR: {err}")
-        exit(1)
+        sys.exit(1)
 
     peer_id = generate_peer_id()
 

@@ -2,7 +2,8 @@ import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any, Self
-from bencoding import bencode, Bencode, BencodeDict
+
+from bencoding import Bencode, BencodeDict, bencode
 
 
 def convert_to_parsable_dict(unparsable: BencodeDict) -> dict[str, Any]:
@@ -79,7 +80,9 @@ class Info:
             raise TypeError(err_msg)
 
         # divide pieces into an array, where each element is of length 20
-        parsable["pieces"] = [pieces_blob[pos:pos+20] for pos in range(0,len(pieces_blob),20)]
+        parsable["pieces"] = [
+            pieces_blob[pos:pos+20] for pos in range(0,len(pieces_blob),20)
+        ]
 
         valid_keys = cls.__annotations__.keys()
         filtered = {k: v for k, v in parsable.items() if k in valid_keys}
@@ -128,6 +131,5 @@ def to_torrent(data: Bencode) -> Torrent:
         missing_args = re.findall(r"'\w+'", repr(err))
         if len(missing_args) == 1:
             err_msg = f"No {missing_args[0]} in Torrent file"
-            raise TypeError(err_msg)
-        else:
-            raise err
+            raise TypeError(err_msg) from None
+        raise

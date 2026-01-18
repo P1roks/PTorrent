@@ -1,10 +1,11 @@
 from dataclasses import dataclass
 from enum import Enum
-from typing import Self
 from math import ceil
+from typing import Self
 
+BLOCK_LENGTH = 16 * 1024
 
-class Block_Status(Enum):
+class BlockStatus(Enum):
     MISSING = 0
     PENDING = 1
     DOWNLOADED = 2
@@ -13,7 +14,7 @@ class Block_Status(Enum):
 class Piece:
     hash: bytes
     length: int
-    blocks_status: list[Block_Status]
+    blocks_status: list[BlockStatus]
     block_length: int = 1024 * 16 # 16KB
     downloaded: bool = False
 
@@ -27,7 +28,7 @@ class Piece:
 
         return (block_begin, self.block_length)
 
-    def change_block_status(self, block_idx: int, new_status: Block_Status) -> None:
+    def change_block_status(self, block_idx: int, new_status: BlockStatus) -> None:
         self.blocks_status[block_idx] = new_status
 
 @dataclass
@@ -38,22 +39,25 @@ class Pieces:
     @classmethod
     def from_hashes(cls, hashes: list[bytes], piece_length: int, length: int) -> Self:
         pieces = []
-        BLOCK_LENGTH = 16 * 1024
 
         remaining_length = length
-        for hash in hashes:
+        for piece_hash in hashes:
             # last piece is usually shorter
-            curr_piece_length = piece_length if remaining_length - piece_length >= 0 else remaining_length
+            if remaining_length - piece_length >= 0:
+                curr_piece_length = piece_length
+            else:
+                curr_piece_length = remaining_length
+
             remaining_length -= piece_length
             # Each block is 16KB, but last block can be shorter, hence the ceil
             no_blocks = ceil(curr_piece_length / BLOCK_LENGTH)
             pieces.append(
                 Piece(
-                    hash=hash,
+                    hash=piece_hash,
                     length=curr_piece_length,
-                    blocks_status=[Block_Status.MISSING] * no_blocks,
-                    block_length=BLOCK_LENGTH
-                )
+                    blocks_status=[BlockStatus.MISSING] * no_blocks,
+                    block_length=BLOCK_LENGTH,
+                ),
             )
 
         return cls(pieces=pieces, length=length)
