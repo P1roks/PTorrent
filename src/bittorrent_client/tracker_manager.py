@@ -3,18 +3,20 @@ import hashlib
 import random
 import ssl
 import urllib.parse
-import urllib.request
 
-from construct import Adapter, Byte, GreedyRange, Int16ub, Struct
+from construct import Adapter, Byte, Container, GreedyRange, Int16ub, Struct
+from construct.lib import ListContainer
 
 from bencoding import BencodeDict, bdecode, bencode
 
 
 class IpAddressAdapter(Adapter):
-    def _decode(self, obj, context, path) -> str:
+    def _decode(self, obj: ListContainer, context: Container, path: str) -> str:
+        del context, path
         return ".".join(map(str, obj))
 
-    def _encode(self, obj, context, path) -> list[int]:
+    def _encode(self, obj: str, context: Container, path: str) -> list[int]:
+        del context, path
         return list(map(int, obj.split(".")))
 
 IpAddress = IpAddressAdapter(Byte[4])
