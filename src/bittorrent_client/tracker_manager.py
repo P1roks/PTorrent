@@ -1,10 +1,10 @@
 import asyncio
-import hashlib
 import random
 import ssl
 import urllib.parse
 
 from bencoding import BencodeDict, bdecode, bencode
+from bencoding.torrent import MultiFile, SingleFile, Torrent
 from bittorrent_client.structs import (
     PeersList,
     UDPAnnounceReq,
@@ -24,10 +24,9 @@ class UDPTrackerProtocol(asyncio.DatagramProtocol):
     def error_received(self, exc): pass
 
 class TrackerManager:
-    def __init__(self, torrent_metadata: BencodeDict) -> None:
-        self.torrent = torrent_metadata
+    def __init__(self, torrent: Torrent) -> None:
+        self.torrent = torrent
         self.peer_id = self.__generate_peer_id()
-        self.info_hash = hashlib.sha1(bencode(self.torrent[b"info"])).digest()
         self.left = self.__calculate_left_bytes()
         self.trackers = self.__get_tracker_urls()
 
@@ -35,26 +34,27 @@ class TrackerManager:
         return f"-PT0001-{random.randint(100000000000, 999999999999)}"
 
     def __calculate_left_bytes(self) -> int:
-        info = self.torrent[b"info"]
-        # multiple file mode
-        if b"files" in info:
-            return sum(file[b"length"] for file in info[b"files"])
+        info = self.torrent.info
         # single file mode
-        if b"length" in info:
-            return info[b"length"]
+        if isinstance(info.file, SingleFile):
+            return info.file.length
+        # multiple file mode
+        elif isinstance(info.file, list):
+            return sum(file.length for file in info.file)
+
         err_msg = "Invalid torrent info: 'length' or 'files' key missing"
         raise ValueError(err_msg)
 
     def __get_tracker_urls(self) -> list[str]:
         urls = set()
 
-        if b"announce-list" in self.torrent:
-            for tier in self.torrent[b"announce-list"]:
-                for url_bytes in tier:
-                    urls.add(url_bytes.decode("utf-8"))
+        if self.torrent.announce_list != None:
+            for group in self.torrent.announce_list:
+                for url in group:
+                    urls.add(url.decode("utf-8"))
 
-        if b"announce" in self.torrent:
-            urls.add(self.torrent[b"announce"].decode("utf-8"))
+        if self.torrent.announce != None:
+            urls.add(self.torrent.announce.decode("utf-8"))
 
         return [u for u in urls if u.startswith(("http", "udp"))]
 
@@ -62,7 +62,9 @@ class TrackerManager:
     def __parse_compact_peers(peers_blob: bytes) -> list[tuple[str, int]]:
         try:
             parsed_data = PeersList.parse(peers_blob)
-            return [(p.ip, p.port) for p in parsed_data]
+            if parsed_data != None:
+                return [(p.ip, p.port) for p in parsed_data]
+            return []
         except Exception as e:
             print(f"Construct parsing error: {e}")
             return []
@@ -80,7 +82,7 @@ class TrackerManager:
             ssl_ctx = ssl.create_default_context() if scheme == "https" else None
 
             params = {
-                "info_hash": self.info_hash,
+                "info_hash": self.torrent.info_hash,
                 "peer_id": self.peer_id,
                 "port": 6881,
                 "uploaded": 0,
@@ -177,7 +179,7 @@ class TrackerManager:
             # TODO: retry request if not successful
             transport.sendto(UDPAnnounceReq.build({
                 "conn_id": resp.conn_id, "action": 1, "tx_id": tx_id,
-                "info_hash": self.info_hash, "peer_id": self.peer_id.encode(),
+                "info_hash": self.torrent.info_hash, "peer_id": self.peer_id.encode(),
                 "downloaded": 0, "left": self.left, "uploaded": 0,
                 "event": 2, "ip": 0, "key": random.getrandbits(32),
                 "num_want": -1, "port": 6881,
