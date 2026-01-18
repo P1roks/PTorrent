@@ -11,7 +11,8 @@ from bittorrent_client.structs import (
     UDPAnnounceResp,
     UDPConnectReq,
     UDPConnectResp,
-    )
+)
+
 
 class UDPTrackerProtocol(asyncio.DatagramProtocol):
     def __init__(self):
@@ -153,16 +154,23 @@ class TrackerManager:
         loop = asyncio.get_running_loop()
         try:
             transport, protocol = await asyncio.wait_for(
-                loop.create_datagram_endpoint(UDPTrackerProtocol, remote_addr=(parsed.hostname, parsed.port)),
+                loop.create_datagram_endpoint(
+                    UDPTrackerProtocol, remote_addr=(parsed.hostname, parsed.port),
+                ),
                 timeout=5.0,
             )
-        except: return []
+        except:
+            return []
 
         try:
             tx_id = random.getrandbits(32)
             # TODO: retry request if not successful
-            transport.sendto(UDPConnectReq.build({"conn_id": 0x41727101980, "action": 0, "tx_id": tx_id}))
-            resp = UDPConnectResp.parse(await asyncio.wait_for(protocol.packets.get(), timeout=5.0))
+            transport.sendto(UDPConnectReq.build(
+                {"conn_id": 0x41727101980, "action": 0, "tx_id": tx_id},
+            ))
+            resp = UDPConnectResp.parse(
+                await asyncio.wait_for(protocol.packets.get(), timeout=5.0),
+            )
 
             # TODO: retry request if not successful
             transport.sendto(UDPAnnounceReq.build({
@@ -172,11 +180,14 @@ class TrackerManager:
                 "event": 2, "ip": 0, "key": random.getrandbits(32),
                 "num_want": -1, "port": 6881,
             }))
-            ann_resp = UDPAnnounceResp.parse(await asyncio.wait_for(protocol.packets.get(), timeout=5.0))
+            ann_resp = UDPAnnounceResp.parse(
+                await asyncio.wait_for(protocol.packets.get(), timeout=5.0),
+            )
             return [(p.ip, p.port) for p in ann_resp.peers]
         except Exception:
             return []
-        finally: transport.close()
+        finally:
+            transport.close()
 
     async def __request_single_tracker(self, url: str) -> list[tuple[str, int]]:
         if url.startswith("udp://"):
