@@ -6,6 +6,17 @@ import urllib.parse
 
 from construct import Adapter, Byte, Container, GreedyRange, Int16ub, Struct
 from construct.lib import ListContainer
+from construct import (
+    Adapter,
+    Byte,
+    Bytes,
+    GreedyRange,
+    Int16ub,
+    Int32sb,
+    Int32ub,
+    Int64ub,
+    Struct,
+)
 
 from bencoding import BencodeDict, bdecode, bencode
 
@@ -25,7 +36,28 @@ PeerStruct = Struct(
     "ip" / IpAddress,
     "port" / Int16ub,
 )
+
 PeersList = GreedyRange(PeerStruct)
+UDPConnectReq = Struct("conn_id" / Int64ub, "action" / Int32ub, "tx_id" / Int32ub)
+UDPConnectResp = Struct("action" / Int32ub, "tx_id" / Int32ub, "conn_id" / Int64ub)
+UDPAnnounceReq = Struct(
+    "conn_id" / Int64ub, "action" / Int32ub, "tx_id" / Int32ub,
+    "info_hash" / Bytes(20), "peer_id" / Bytes(20),
+    "downloaded" / Int64ub, "left" / Int64ub, "uploaded" / Int64ub,
+    "event" / Int32ub, "ip" / Int32ub, "key" / Int32ub,
+    "num_want" / Int32sb, "port" / Int16ub,
+)
+UDPAnnounceResp = Struct(
+    "action" / Int32ub, "tx_id" / Int32ub, "interval" / Int32ub,
+    "leechers" / Int32ub, "seeders" / Int32ub, "peers" / PeersList,
+)
+
+class UDPTrackerProtocol(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.packets = asyncio.Queue()
+    def datagram_received(self, data, addr):
+        self.packets.put_nowait(data)
+    def error_received(self, exc): pass
 
 class TrackerManager:
     def __init__(self, torrent_metadata: BencodeDict) -> None:
@@ -60,8 +92,7 @@ class TrackerManager:
         if b"announce" in self.torrent:
             urls.add(self.torrent[b"announce"].decode("utf-8"))
 
-        # only http for now
-        return [u for u in urls if u.startswith("http")]
+        return [u for u in urls if u.startswith(("http", "udp"))]
 
     @staticmethod
     def __parse_compact_peers(peers_blob: bytes) -> list[tuple[str, int]]:
@@ -72,7 +103,7 @@ class TrackerManager:
             print(f"Construct parsing error: {e}")
             return []
 
-    async def __request_single_tracker(self, tracker_url: str) -> list[tuple[str, int]]:
+    async def __request_http_tracker(self, tracker_url: str) -> list[tuple[str, int]]:
         print(f"Querying: {tracker_url}")
         try:
             parsed = urllib.parse.urlparse(tracker_url)
@@ -151,6 +182,45 @@ class TrackerManager:
             print(f"Unexpected error for {tracker_url}: {e}")
 
         return []
+
+    async def __request_udp_tracker(self, url: str) -> list[tuple[str, int]]:
+        print(f"Querying: {url}")
+
+        parsed = urllib.parse.urlparse(url)
+        if not parsed.hostname or not parsed.port: return []
+
+        loop = asyncio.get_running_loop()
+        try:
+            transport, protocol = await asyncio.wait_for(
+                loop.create_datagram_endpoint(UDPTrackerProtocol, remote_addr=(parsed.hostname, parsed.port)),
+                timeout=5.0,
+            )
+        except: return []
+
+        try:
+            tx_id = random.getrandbits(32)
+            # TODO: retry request if not successful
+            transport.sendto(UDPConnectReq.build({"conn_id": 0x41727101980, "action": 0, "tx_id": tx_id}))
+            resp = UDPConnectResp.parse(await asyncio.wait_for(protocol.packets.get(), timeout=5.0))
+
+            # TODO: retry request if not successful
+            transport.sendto(UDPAnnounceReq.build({
+                "conn_id": resp.conn_id, "action": 1, "tx_id": tx_id,
+                "info_hash": self.info_hash, "peer_id": self.peer_id.encode(),
+                "downloaded": 0, "left": self.left, "uploaded": 0,
+                "event": 2, "ip": 0, "key": random.getrandbits(32),
+                "num_want": -1, "port": 6881,
+            }))
+            ann_resp = UDPAnnounceResp.parse(await asyncio.wait_for(protocol.packets.get(), timeout=5.0))
+            return [(p.ip, p.port) for p in ann_resp.peers]
+        except Exception:
+            return []
+        finally: transport.close()
+
+    async def __request_single_tracker(self, url: str) -> list[tuple[str, int]]:
+        if url.startswith("udp://"):
+            return await self.__request_udp_tracker(url)
+        return await self.__request_http_tracker(url)
 
     async def get_all_peers(self) -> list[tuple[str, int]]:
         tasks = [self.__request_single_tracker(url) for url in self.trackers]
