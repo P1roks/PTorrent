@@ -75,7 +75,7 @@ class Torrent:
     creation_date: int | None = None
     created_by: bytes | None = None
     comment: bytes | None = None
-    url_list: bytes | list[bytes] | None = None
+    url_list: list[bytes] | None = None
 
     @classmethod
     def from_bencode(cls, data: Bencode) -> Self:
@@ -91,6 +91,10 @@ class Torrent:
             raise TypeError(err_msg)
 
         parsable["info"] = Info.from_bencode(info_dict)
+
+        # single value -> list with single element
+        if isinstance(parsable.get("url_list"), bytes):
+            parsable["url_list"] = [parsable["url_list"]]
 
         valid_keys = cls.__annotations__.keys()
         filtered = {k: v for k, v in parsable.items() if k in valid_keys}
