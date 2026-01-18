@@ -2,14 +2,14 @@ from construct import (
     Adapter,
     Byte,
     Bytes,
+    Container,
     GreedyRange,
     Int16ub,
     Int32sb,
     Int32ub,
     Int64ub,
+    ListContainer,
     Struct,
-    ListContainer, 
-    Container,
 )
 
 
