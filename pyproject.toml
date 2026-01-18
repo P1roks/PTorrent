@@ -30,7 +30,7 @@ mypy_path = "typings"
 
 [tool.ruff.lint]
 select = ["ALL"]
-ignore = ["T", "D", "S"]
+ignore = ["T", "D", "S", "TRY300", "TD"]
 
 [tool.ruff.format]
 quote-style = "double"
