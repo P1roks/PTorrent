@@ -17,8 +17,10 @@ from bittorrent_client.structs import (
 class UDPTrackerProtocol(asyncio.DatagramProtocol):
     def __init__(self):
         self.packets = asyncio.Queue()
+
     def datagram_received(self, data, addr):
         self.packets.put_nowait(data)
+
     def error_received(self, exc): pass
 
 class TrackerManager:

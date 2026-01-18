@@ -31,16 +31,40 @@ PeerStruct = Struct(
 )
 
 PeersList = GreedyRange(PeerStruct)
-UDPConnectReq = Struct("conn_id" / Int64ub, "action" / Int32ub, "tx_id" / Int32ub)
-UDPConnectResp = Struct("action" / Int32ub, "tx_id" / Int32ub, "conn_id" / Int64ub)
-UDPAnnounceReq = Struct(
-    "conn_id" / Int64ub, "action" / Int32ub, "tx_id" / Int32ub,
-    "info_hash" / Bytes(20), "peer_id" / Bytes(20),
-    "downloaded" / Int64ub, "left" / Int64ub, "uploaded" / Int64ub,
-    "event" / Int32ub, "ip" / Int32ub, "key" / Int32ub,
-    "num_want" / Int32sb, "port" / Int16ub,
+
+UDPConnectReq = Struct(
+    "conn_id" / Int64ub,
+    "action" / Int32ub,
+    "tx_id" / Int32ub
 )
+
+UDPConnectResp = Struct(
+    "action" / Int32ub,
+    "tx_id" / Int32ub,
+    "conn_id" / Int64ub
+)
+
+UDPAnnounceReq = Struct(
+    "conn_id" / Int64ub,
+    "action" / Int32ub,
+    "tx_id" / Int32ub,
+    "info_hash" / Bytes(20),
+    "peer_id" / Bytes(20),
+    "downloaded" / Int64ub,
+    "left" / Int64ub,
+    "uploaded" / Int64ub,
+    "event" / Int32ub,
+    "ip" / Int32ub,
+    "key" / Int32ub,
+    "num_want" / Int32sb,
+    "port" / Int16ub,
+)
+
 UDPAnnounceResp = Struct(
-    "action" / Int32ub, "tx_id" / Int32ub, "interval" / Int32ub,
-    "leechers" / Int32ub, "seeders" / Int32ub, "peers" / PeersList,
+    "action" / Int32ub,
+    "tx_id" / Int32ub,
+    "interval" / Int32ub,
+    "leechers" / Int32ub,
+    "seeders" / Int32ub,
+    "peers" / PeersList,
 )
