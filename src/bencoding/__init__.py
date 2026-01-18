@@ -3,6 +3,7 @@ from bencoding.decode import (
     decode_file,
 )
 from bencoding.encode import bencode
+from bencoding.torrent import Info, MultiFile, SingleFile, Torrent
 from bencoding.typedefs import (
     Bencode,
     BencodeDict,
@@ -15,6 +16,10 @@ __all__ = [
     "BencodeDict",
     "BencodeList",
     "BencodePrimitives",
+    "Info",
+    "MultiFile",
+    "SingleFile",
+    "Torrent",
     "bdecode",
     "bencode",
     "decode_file",
