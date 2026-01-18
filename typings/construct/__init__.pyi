@@ -132,6 +132,7 @@ from construct.core import stream_seek as stream_seek
 from construct.core import stream_size as stream_size
 from construct.core import stream_tell as stream_tell
 from construct.core import stream_write as stream_write
+from construct.core import this as this
 from construct.lib.bitstream import RebufferedBytesIO as RebufferedBytesIO
 from construct.lib.bitstream import RestreamedBytesIO as RestreamedBytesIO
 from construct.lib.containers import Container as Container

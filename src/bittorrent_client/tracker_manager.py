@@ -6,7 +6,7 @@ import urllib.parse
 from construct import ConstructError
 
 from bencoding import bdecode
-from bencoding.torrent import SingleFile, Torrent
+from bittorrent_client.torrent import Torrent
 from bittorrent_client.structs import (
     PeersList,
     UDPAnnounceReq,
@@ -28,26 +28,11 @@ class UDPTrackerProtocol(asyncio.DatagramProtocol):
         del exc
 
 class TrackerManager:
-    def __init__(self, torrent: Torrent) -> None:
+    def __init__(self, torrent: Torrent, peer_id: str) -> None:
         self.torrent = torrent
-        self.peer_id = self.__generate_peer_id()
-        self.left = self.__calculate_left_bytes()
+        self.peer_id = peer_id
+        self.left = torrent.info.length
         self.trackers = self.__get_tracker_urls()
-
-    def __generate_peer_id(self) -> str:
-        return f"-PT0001-{random.randint(100000000000, 999999999999)}"
-
-    def __calculate_left_bytes(self) -> int:
-        info = self.torrent.info
-        # single file mode
-        if isinstance(info.file, SingleFile):
-            return info.file.length
-        # multiple file mode
-        if isinstance(info.file, list):
-            return sum(file.length for file in info.file)
-
-        err_msg = "Invalid torrent info: 'length' or 'files' key missing"
-        raise ValueError(err_msg)
 
     def __get_tracker_urls(self) -> list[str]:
         urls = set()
@@ -187,6 +172,7 @@ class TrackerManager:
     # Some functions are better as unbroken monoliths
     async def __request_udp_tracker(self, url: str) -> list[tuple[str, int]]: #noqa: PLR0911, C901
         print(f"Querying: {url}")
+        transport = None
 
         try:
             parsed = urllib.parse.urlparse(url)

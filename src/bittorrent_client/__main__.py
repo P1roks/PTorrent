@@ -1,26 +1,42 @@
 import asyncio
 from pathlib import Path
-
-from bencoding import Torrent, decode_file
+from bencoding import decode_file
+from argparse import ArgumentParser
+from bencoding import decode_file
+from bittorrent_client.torrent import to_torrent
+from bencoding.typedefs import BencodeDict
 from bittorrent_client.tracker_manager import TrackerManager
+from sys import exit
+
+from bittorrent_client.util import generate_peer_id
+
+
+def handle_file(file: Path) -> BencodeDict:
+    if not file.exists():
+        err_msg = "Torrent file not found"
+        raise ValueError(err_msg)
+
+    content = decode_file(file)
+    if not isinstance(content, dict):
+        err_msg = "Invalid torrent file"
+        raise ValueError(err_msg)
+
+    return content
 
 
 async def main() -> None:
-    file_path = Path("../debian.torrent")
-    if not file_path.exists():
-        print("Torrent file not found.")
-        return
-
-    content = decode_file(file_path)
-    if not isinstance(content, dict):
-        print("Invalid torrent file.")
-        return
+    parser = ArgumentParser(prog="PTorrent")
+    parser.add_argument("torrent_file", type=Path)
 
     try:
-        torrent = Torrent.from_bencode(content)
-    except Exception as e:
-        print("Error: ", e)
-    tracker_manager = TrackerManager(torrent)
+        torrent = to_torrent(handle_file(parser.parse_args().torrent_file))
+    except (ValueError, TypeError) as err:
+        print(f"ERROR: {err}")
+        exit(1)
+
+    peer_id = generate_peer_id()
+
+    tracker_manager = TrackerManager(torrent, peer_id)
 
     peers = await tracker_manager.get_all_peers()
 

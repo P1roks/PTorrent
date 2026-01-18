@@ -1,9 +1,8 @@
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Any, Self
-
-from bencoding.encode import bencode
-from bencoding.typedefs import Bencode, BencodeDict
+from bencoding import bencode, Bencode, BencodeDict
 
 
 def convert_to_parsable_dict(unparsable: BencodeDict) -> dict[str, Any]:
@@ -42,9 +41,10 @@ class MultiFile:
 
 @dataclass
 class Info:
+    length: int
     piece_length: int
     name: bytes
-    pieces: bytes
+    pieces: list[bytes]
     file: SingleFile | list[MultiFile]
     private: int | None = None
 
@@ -56,13 +56,30 @@ class Info:
 
         parsable = convert_to_parsable_dict(data)
 
-        #MutliFile
         if "files" in parsable:
             unparsed_files = parsable.pop("files")
-            parsable["file"] = [MultiFile.from_bencode(file) for file in unparsed_files]
+            files = [MultiFile.from_bencode(file) for file in unparsed_files]
+            parsable["file"] = files
+            parsable["length"] = sum(file.length for file in files)
+        elif "length" in parsable:
+            single_file_length = parsable.pop("length")
+            parsable["file"] = SingleFile.from_bencode(single_file_length)
+            parsable["length"] = single_file_length
         else:
-            unparsed_files = parsable.pop("length")
-            parsable["file"] = SingleFile.from_bencode(unparsed_files)
+            err_msg = "No file info inside torrent file"
+            raise TypeError(err_msg)
+
+        pieces_blob = parsable.get("pieces")
+        if pieces_blob is None:
+            err_msg = "No pieces inside torrent file"
+            raise TypeError(err_msg)
+
+        if len(pieces_blob) % 20 != 0:
+            err_msg = "Pieces should be of length that is a multiple of 20"
+            raise TypeError(err_msg)
+
+        # divide pieces into an array, where each element is of length 20
+        parsable["pieces"] = [pieces_blob[pos:pos+20] for pos in range(0,len(pieces_blob),20)]
 
         valid_keys = cls.__annotations__.keys()
         filtered = {k: v for k, v in parsable.items() if k in valid_keys}
@@ -102,3 +119,15 @@ class Torrent:
         valid_keys = cls.__annotations__.keys()
         filtered = {k: v for k, v in parsable.items() if k in valid_keys}
         return cls(**filtered)
+
+def to_torrent(data: Bencode) -> Torrent:
+    try:
+        return Torrent.from_bencode(data)
+    except TypeError as err:
+        # e.g. Info.__init__() missing 1 required positional argument: 'length'
+        missing_args = re.findall(r"'\w+'", repr(err))
+        if len(missing_args) == 1:
+            err_msg = f"No {missing_args[0]} in Torrent file"
+            raise TypeError(err_msg)
+        else:
+            raise err
