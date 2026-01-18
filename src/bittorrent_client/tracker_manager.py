@@ -3,8 +3,8 @@ import random
 import ssl
 import urllib.parse
 
-from bencoding import BencodeDict, bdecode, bencode
-from bencoding.torrent import MultiFile, SingleFile, Torrent
+from bencoding import bdecode
+from bencoding.torrent import SingleFile, Torrent
 from bittorrent_client.structs import (
     PeersList,
     UDPAnnounceReq,
@@ -39,7 +39,7 @@ class TrackerManager:
         if isinstance(info.file, SingleFile):
             return info.file.length
         # multiple file mode
-        elif isinstance(info.file, list):
+        if isinstance(info.file, list):
             return sum(file.length for file in info.file)
 
         err_msg = "Invalid torrent info: 'length' or 'files' key missing"

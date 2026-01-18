@@ -1,8 +1,9 @@
 import asyncio
 from pathlib import Path
 
-from bencoding import decode_file, Torrent
+from bencoding import Torrent, decode_file
 from bittorrent_client.tracker_manager import TrackerManager
+
 
 async def main() -> None:
     file_path = Path("../debian.torrent")

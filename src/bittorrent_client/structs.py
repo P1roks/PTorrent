@@ -35,13 +35,13 @@ PeersList = GreedyRange(PeerStruct)
 UDPConnectReq = Struct(
     "conn_id" / Int64ub,
     "action" / Int32ub,
-    "tx_id" / Int32ub
+    "tx_id" / Int32ub,
 )
 
 UDPConnectResp = Struct(
     "action" / Int32ub,
     "tx_id" / Int32ub,
-    "conn_id" / Int64ub
+    "conn_id" / Int64ub,
 )
 
 UDPAnnounceReq = Struct(
