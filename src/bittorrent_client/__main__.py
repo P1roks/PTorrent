@@ -1,11 +1,11 @@
 import asyncio
 from pathlib import Path
 
-from bencoding import decode_file
+from bencoding import decode_file, Torrent
 from bittorrent_client.tracker_manager import TrackerManager
 
 async def main() -> None:
-    file_path = Path("../ubuntu.torrent")
+    file_path = Path("../debian.torrent")
     if not file_path.exists():
         print("Torrent file not found.")
         return
@@ -15,7 +15,11 @@ async def main() -> None:
         print("Invalid torrent file.")
         return
 
-    tracker_manager = TrackerManager(content)
+    try:
+        torrent = Torrent.from_bencode(content)
+    except Exception as e:
+        print("Error: ", e)
+    tracker_manager = TrackerManager(torrent)
 
     peers = await tracker_manager.get_all_peers()
 
