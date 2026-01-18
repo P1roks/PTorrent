@@ -1,11 +1,13 @@
+import hashlib
+
 from dataclasses import dataclass
 from typing import Any, Self
 
+from bencoding.encode import bencode
 from bencoding.typedefs import Bencode, BencodeDict
 
 
 def convert_to_parsable_dict(unparsable: BencodeDict) -> dict[str, Any]:
-    print(unparsable)
     return {
         # replace needed for fields like "piece length" or "announce-list"
         k.decode().replace(" ", "_").replace("-","_"): v
@@ -71,7 +73,8 @@ class Info:
 class Torrent:
     info: Info
     announce: bytes
-    announce_list: list[bytes] | None = None
+    info_hash: bytes 
+    announce_list: list[list[bytes]] | None = None
     creation_date: int | None = None
     created_by: bytes | None = None
     comment: bytes | None = None
@@ -90,6 +93,7 @@ class Torrent:
             err_msg = "Could not find info dictionary"
             raise TypeError(err_msg)
 
+        parsable["info_hash"] = hashlib.sha1(bencode(info_dict)).digest()
         parsable["info"] = Info.from_bencode(info_dict)
 
         # single value -> list with single element
