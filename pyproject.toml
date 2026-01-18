@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-bittorrent-client = "bittorrent_client.__main__:main"
+bittorrent-client = "bittorrent_client.__main__:start"
 
 [build-system]
 requires = ["hatchling"]
@@ -21,3 +21,17 @@ dev = [
     "pytest>=9.0.2",
     "ruff>=0.14.13",
 ]
+
+[tool.pyright]
+stubPath = "typings"
+
+[tool.mypy]
+mypy_path = "typings"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["T", "D", "S"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
