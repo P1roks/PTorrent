@@ -268,7 +268,8 @@ class TrackerManager:
             print(f"WARN: Unexpected error for tracker '{url}': {e}")
             return []
         finally:
-            transport.close()
+            if transport is not None:
+                transport.close()
 
     async def __request_single_tracker(self, url: str) -> list[tuple[str, int]]:
         if url.startswith("udp://"):
