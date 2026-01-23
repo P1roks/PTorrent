@@ -1,14 +1,14 @@
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, auto
 from math import ceil
 from typing import Self
 
 BLOCK_LENGTH = 16 * 1024
 
 class BlockStatus(Enum):
-    MISSING = 0
-    PENDING = 1
-    DOWNLOADED = 2
+    MISSING = auto()
+    PENDING = auto()
+    DOWNLOADED = auto()
 
 @dataclass
 class Piece:
