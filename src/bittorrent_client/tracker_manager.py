@@ -2,6 +2,7 @@ import asyncio
 import random
 import ssl
 import urllib.parse
+from enum import Enum, auto
 
 from construct import ConstructError
 
@@ -26,6 +27,23 @@ class UDPTrackerProtocol(asyncio.DatagramProtocol):
 
     def error_received(self, exc: Exception) -> None:
         del exc
+
+class Event(Enum):
+    NONE = 0
+    COMPLETED = 1
+    STARTED = 2
+    STOPPED = 3
+
+    def __str__(self) -> str:
+        match self:
+            case self.STARTED:
+                return "started"
+            case self.COMPLETED:
+                return "completed"
+            case self.STOPPED:
+                return "stopped"
+            case self.NONE:
+                return ""
 
 class TrackerManager:
     def __init__(self, torrent: Torrent, peer_id: str) -> None:
@@ -59,7 +77,7 @@ class TrackerManager:
             return []
 
     # Some functions are better as unbroken monoliths
-    async def __request_http_tracker(self, tracker_url: str) -> list[tuple[str, int]]: #noqa: PLR0911, PLR0912, PLR0915, C901
+    async def __request_http_tracker(self, tracker_url: str, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]: #noqa: PLR0911, PLR0912, PLR0915, C901
         print(f"Querying: {tracker_url}")
         try:
             parsed = urllib.parse.urlparse(tracker_url)
@@ -75,11 +93,11 @@ class TrackerManager:
                 "info_hash": self.torrent.info_hash,
                 "peer_id": self.peer_id,
                 "port": 6881,
-                "uploaded": 0,
-                "downloaded": 0,
-                "left": self.left,
+                "uploaded": uploaded,
+                "downloaded": downloaded,
+                "left": left,
                 "compact": 1,
-                "event": "started",
+                "event": str(event),
             }
 
             query_string = urllib.parse.urlencode(params)
@@ -170,7 +188,7 @@ class TrackerManager:
             return []
 
     # Some functions are better as unbroken monoliths
-    async def __request_udp_tracker(self, url: str) -> list[tuple[str, int]]: #noqa: PLR0911, PLR0912, C901
+    async def __request_udp_tracker(self, url: str, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]: #noqa: PLR0911, PLR0912, C901
         print(f"Querying: {url}")
         transport = None
 
@@ -227,10 +245,10 @@ class TrackerManager:
                     "tx_id": tx_id,
                     "info_hash": self.torrent.info_hash,
                     "peer_id": self.peer_id.encode(),
-                    "downloaded": 0,
-                    "left": self.left,
-                    "uploaded": 0,
-                    "event": 2,
+                    "downloaded": downloaded,
+                    "left": left,
+                    "uploaded": uploaded,
+                    "event": event.value,
                     "ip": 0,
                     "key": random.getrandbits(32),
                     "num_want": -1,
@@ -257,13 +275,13 @@ class TrackerManager:
             if transport is not None:
                 transport.close()
 
-    async def __request_single_tracker(self, url: str) -> list[tuple[str, int]]:
+    async def __request_single_tracker(self, url: str, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]:
         if url.startswith("udp://"):
-            return await self.__request_udp_tracker(url)
-        return await self.__request_http_tracker(url)
+            return await self.__request_udp_tracker(url, downloaded, left, uploaded, event)
+        return await self.__request_http_tracker(url, downloaded, left, uploaded, event)
 
-    async def get_all_peers(self) -> list[tuple[str, int]]:
-        tasks = [self.__request_single_tracker(url) for url in self.trackers]
+    async def get_all_peers(self, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]:
+        tasks = [self.__request_single_tracker(url, downloaded, left, uploaded, event) for url in self.trackers]
 
         results = await asyncio.gather(*tasks)
 
