@@ -18,15 +18,10 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    "construct-typing>=0.7.0",
     "pytest>=9.0.2",
     "ruff>=0.14.13",
 ]
-
-[tool.pyright]
-stubPath = "typings"
-
-[tool.mypy]
-mypy_path = "typings"
 
 [tool.ruff.lint]
 select = ["ALL"]
