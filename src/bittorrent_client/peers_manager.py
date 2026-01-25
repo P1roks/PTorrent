@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 
 from bittorrent_client.pieces_handler import Pieces, BlockStatus
 from bittorrent_client.worker import Worker
@@ -46,9 +47,9 @@ class PeersManager:
             self.logger.error("Unexpected error starting worker for %s:%d - %s", peer_ip, port, e, exc_info=True)
 
     def get_free_worker(self) -> Worker | None:
-        # find first free worker
+        # find first free unchoked worker
         for w in self.workers:
-            if w.is_alive() and w.current_piece_idx is None:
+            if w.is_alive() and w.current_piece_idx is None and not w.peer_choking:
                 return w
         return None
 
@@ -68,6 +69,60 @@ class PeersManager:
         if worker in self.workers:
             self.workers.remove(worker)
 
+    async def choke_unchoke_loop(self) -> None:
+        self.logger.info("Starting global choke/unchoke loop")
+        while self.__is_running:
+            # wait 10 seconds to avoid choking/unchoking too often
+            await asyncio.sleep(10)
+            if not self.__is_running: break
+
+            try:
+                self.__run_choking_algorithm()
+            except Exception as e:
+                self.logger.error("Error in choke/unchoke loop: %s", e, exc_info=True)
+    
+    def __run_choking_algorithm(self) -> None:
+        if not self.workers:
+            return
+
+        interested_workers = [w for w in self.workers if w.is_alive() and w.peer_interested]
+        if not interested_workers:
+            self.logger.debug("Choke loop: no interested workers")
+            return
+
+        # sort workers by how much bytes we downloaded from them, which is essentially 
+        # sorting by download speed
+        interested_workers.sort(key=lambda w: w.downloaded_bytes, reverse=True)
+        
+        # reset downloaded_bytes for next measurement
+        for w in interested_workers:
+            w.downloaded_bytes = 0
+
+        # unchoke 4 best peers
+        unchoke_slots = 4
+        top_uploaders = interested_workers[:unchoke_slots]
+        
+        # unchoke random peer to discover better speed (optimistic unchoke)
+        optimistically_unchoked = None
+        rest = interested_workers[unchoke_slots:]
+        if rest:
+            optimistically_unchoked = random.choice(rest)
+            
+        for w in self.workers:
+            if not w.is_alive():
+                continue
+            
+            should_unchoke = (w in top_uploaders) or (w == optimistically_unchoked)
+            
+            if should_unchoke and w.am_choking:
+                self.logger.info("Unchoking peer %s", w.peer_ip)
+                w.am_choking = False
+                asyncio.create_task(w.send_choke(False))
+            elif not should_unchoke and not w.am_choking:
+                self.logger.info("Choking peer %s", w.peer_ip)
+                w.am_choking = True
+                asyncio.create_task(w.send_choke(True))
+    
     async def stop_all(self) -> None:
         self.logger.info("Stopping all workers")
         self.__is_running = False

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import Counter
 from pathlib import Path
 
 from bencoding import decode_file
@@ -68,7 +69,8 @@ class TorrentManager:
         try:
             # run functions concurrently
             await asyncio.gather(
-                self._download_logic_loop()
+                self._download_logic_loop(),
+                self.peers_manager.choke_unchoke_loop()
             )
         except Exception as e:
             self.logger.critical("Unexpected error in main loop: %s", e, exc_info=True)
@@ -114,7 +116,7 @@ class TorrentManager:
                 worker = self.peers_manager.get_free_worker()
                 
                 if worker:
-                    piece_idx = self._get_next_missing_piece(worker)
+                    piece_idx = self._get_rarest_missing_piece(worker)
                     
                     if piece_idx is not None:
                         try:
@@ -131,16 +133,31 @@ class TorrentManager:
                 self.logger.error("Error in download logic loop: %s", e, exc_info=True)
                 await asyncio.sleep(5)
 
-    def _get_next_missing_piece(self, target_worker) -> int | None:
+    # we choose rarest piece to download first
+    def _get_rarest_missing_piece(self, target_worker) -> int | None:
         if not target_worker.peer_bitfield:
             self.logger.debug("Target worker %s has no bitfield", target_worker.peer_ip)
             return None
 
-        for piece_idx in self.missing_pieces:
-            if target_worker.has_piece(piece_idx):
-                return piece_idx
+        frequency = Counter()
         
-        return None
+        for w in self.peers_manager.workers:
+            if not w.is_alive() or not w.peer_bitfield:
+                continue
+            
+            for idx in self.missing_pieces:
+                if w.has_piece(idx):
+                    frequency[idx] += 1
+
+        candidates = [idx for idx in self.missing_pieces if target_worker.has_piece(idx)]
+        
+        if not candidates:
+            self.logger.debug("No candidate pieces found for worker %s", target_worker.peer_ip)
+            return None
+
+        candidates.sort(key=lambda x: frequency[x])
+        
+        return candidates[0]
 
     def handle_piece_complete(self, index: int) -> None:
         if index in self.missing_pieces:
