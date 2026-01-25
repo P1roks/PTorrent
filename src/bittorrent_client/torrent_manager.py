@@ -1,0 +1,156 @@
+import asyncio
+import logging
+from pathlib import Path
+
+from bencoding import decode_file
+from bittorrent_client.torrent import to_torrent
+from bittorrent_client.util import generate_peer_id
+from bittorrent_client.tracker_manager import Event, TrackerManager
+from bittorrent_client.peers_manager import PeersManager
+from bittorrent_client.pieces_handler import Pieces 
+
+logging.basicConfig(level=logging.DEBUG,
+                    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+# mock implementation
+class IOManager:
+    def __init__(self, download_path: Path, pieces_info: Pieces):
+        self.download_path = download_path
+        self.pieces_info = pieces_info
+        self.logger = logging.getLogger(__name__)
+
+    def initialize_files(self):
+        self.logger.info("Initialize files")
+
+    def write_piece(self, index: int, data: bytes):
+        self.logger.info("Piece %d saved !!!", index)
+
+
+class TorrentManager:
+    def __init__(self, torrent_path: Path, download_path: Path) -> None:
+        self.logger = logging.getLogger(__name__)
+
+        try:
+            self.torrent = to_torrent(decode_file(torrent_path))
+            self.info_hash = self.torrent.info_hash
+            self.peer_id = generate_peer_id()
+        except Exception as e:
+            self.logger.critical("Failed to parse torrent file: %s", e, exc_info=True)
+            raise
+
+        self.pieces_info = Pieces.from_hashes(
+            hashes=self.torrent.info.pieces,
+            piece_length=self.torrent.info.piece_length,
+            length=self.torrent.info.length
+        )
+        self.total_pieces = len(self.pieces_info.pieces)
+
+        self.io_manager = IOManager(download_path, self.pieces_info)
+        self.tracker_manager = TrackerManager(self.torrent, self.peer_id)
+        self.peers_manager = PeersManager(self.pieces_info, self)
+        
+        self.is_running = False
+        self.downloaded_count = 0
+        self.uploaded_bytes = 0
+        self.missing_pieces = set(range(self.total_pieces))
+        self.tracker_first_request = True
+
+    async def start(self) -> None:
+        self.is_running = True
+        self.logger.info("Starting TorrentManager")
+
+        # we are running IO operations in a thread pool to prevent blocking
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self.io_manager.initialize_files)
+
+        await self._tracker_request()
+
+        try:
+            # run functions concurrently
+            await asyncio.gather(
+                self._download_logic_loop()
+            )
+        except Exception as e:
+            self.logger.critical("Unexpected error in main loop: %s", e, exc_info=True)
+            self.is_running = False
+
+    async def stop(self) -> None:
+        self.is_running = False
+        self.logger.info("Stopping TorrentManager")
+        await self.peers_manager.stop_all()
+
+    # TODO: send requests periodically, at specific interval returned by tracker (requires modifying TrackerManager)
+    async def _tracker_request(self) -> None:
+        try:
+            self.logger.info("Requesting peers from tracker")
+
+            downloaded = self.downloaded_count * self.torrent.info.piece_length
+            left = len(self.missing_pieces) * self.torrent.info.piece_length
+            uploaded = self.uploaded_bytes
+
+            event = Event.STARTED if self.tracker_first_request else Event.NONE
+            self.logger.debug("Tracker request params: downloaded=%d, left=%d, uploaded=%d, event=%s",
+                             downloaded, left, uploaded, event.name)
+            
+            peers_list = await self.tracker_manager.get_all_peers(downloaded, left, uploaded, event)
+
+            if self.tracker_first_request:
+                self.tracker_first_request = False
+            
+            self.logger.info("Received %d peers from tracker", len(peers_list))
+            for peer_ip, peer_port in peers_list:
+                asyncio.create_task(self.peers_manager.start_worker(peer_ip, peer_port))
+        except Exception as e:
+            self.logger.error("Error in tracker announce request: %s", e, exc_info=True)
+
+    async def _download_logic_loop(self) -> None:
+        while self.is_running:
+            try:
+                if not self.missing_pieces:
+                    self.logger.info("Download complete")
+                    await asyncio.sleep(30)
+                    continue
+
+                worker = self.peers_manager.get_free_worker()
+                
+                if worker:
+                    piece_idx = self._get_next_missing_piece(worker)
+                    
+                    if piece_idx is not None:
+                        try:
+                            self.logger.debug("Assigning Piece %d to %s", piece_idx, worker.peer_ip)
+                            await worker.assign_piece(piece_idx)
+                        except Exception as e:
+                            self.logger.error("Failed to assign piece %d to %s: %s", piece_idx, worker.peer_ip, e, exc_info=True)
+                    else:
+                        self.logger.debug("Worker %s has no pieces we need", worker.peer_ip)
+                
+                # prevent busy-looping
+                await asyncio.sleep(0.1)
+            except Exception as e:
+                self.logger.error("Error in download logic loop: %s", e, exc_info=True)
+                await asyncio.sleep(5)
+
+    def _get_next_missing_piece(self, target_worker) -> int | None:
+        if not target_worker.peer_bitfield:
+            self.logger.debug("Target worker %s has no bitfield", target_worker.peer_ip)
+            return None
+
+        for piece_idx in self.missing_pieces:
+            if target_worker.has_piece(piece_idx):
+                return piece_idx
+        
+        return None
+
+    def handle_piece_complete(self, index: int) -> None:
+        if index in self.missing_pieces:
+            self.logger.info("Piece %d downloaded and verified successfully", index)
+            self.missing_pieces.remove(index)
+            self.downloaded_count += 1
+            
+            self.pieces_info.pieces[index].downloaded = True
+            
+            self.logger.debug("Sending 'HAVE' to all workers for piece %d", index)
+            for worker in self.peers_manager.workers:
+                if worker.is_alive():
+                    asyncio.create_task(worker.send_have(index))

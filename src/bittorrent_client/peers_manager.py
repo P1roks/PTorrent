@@ -1,0 +1,78 @@
+import asyncio
+import logging
+
+from bittorrent_client.pieces_handler import Pieces, BlockStatus
+from bittorrent_client.worker import Worker
+
+logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+class PeersManager:
+    def __init__(self, pieces: Pieces, torrent_manager) -> None:
+        self.pieces = pieces
+        self.torrent_manager = torrent_manager
+        self.workers: list[Worker] = []
+        self.peer_limit = 50
+        self.__is_running = True
+        self.logger = logging.getLogger("PeersManager")
+
+    async def start_worker(self, peer_ip: str, port: int) -> None:
+        # dont't connect if at the limit
+        if not self.__is_running or len(self.workers) >= self.peer_limit:
+            return
+            
+        # don't connect to already connected peer
+        if any(w.peer_ip == peer_ip for w in self.workers):
+            self.logger.debug("Already connected to %s. Skipping", peer_ip)
+            return
+
+        self.logger.info("Trying to connect to %s:%d", peer_ip, port)
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(peer_ip, port), timeout=5)
+            
+            worker = Worker(
+                reader, writer, peer_ip, self.pieces, self.torrent_manager.peer_id, self.torrent_manager.info_hash,
+                on_piece_complete=self.__on_worker_finished_piece,
+                on_piece_failed=self.__on_worker_failed_piece,
+                on_worker_closed=self.__on_worker_closed
+            )
+            
+            self.workers.append(worker)
+            asyncio.create_task(worker.run())
+            self.logger.info("Successfully started worker for %s:%d", peer_ip, port)
+            
+        except (OSError, asyncio.TimeoutError) as e:
+            self.logger.warning("Failed to connect to %s:%d - %s", peer_ip, port, e)
+        except Exception as e:
+            self.logger.error("Unexpected error starting worker for %s:%d - %s", peer_ip, port, e, exc_info=True)
+
+    def get_free_worker(self) -> Worker | None:
+        # find first free worker
+        for w in self.workers:
+            if w.is_alive() and w.current_piece_idx is None:
+                return w
+        return None
+
+    def __on_worker_finished_piece(self, index: int, data: bytes) -> None:
+        self.logger.debug("Worker finished piece %d", index)
+        self.torrent_manager.io_manager.write_piece(index, data)
+        self.torrent_manager.handle_piece_complete(index)
+
+    def __on_worker_failed_piece(self, index: int) -> None:
+        self.logger.debug("Worker failed piece %d", index)
+        piece = self.pieces.pieces[index]
+        # reset piece
+        piece.blocks_status = [BlockStatus.MISSING] * len(piece.blocks_status)
+
+    def __on_worker_closed(self, worker: Worker) -> None:
+        self.logger.info("Worker for %s has been closed", worker.peer_ip)
+        if worker in self.workers:
+            self.workers.remove(worker)
+
+    async def stop_all(self) -> None:
+        self.logger.info("Stopping all workers")
+        self.__is_running = False
+        for worker in list(self.workers):
+            worker.close()
+        # wait for workers to close with timeout
+        await asyncio.sleep(2) 
+        self.logger.info("All workers have been stopped")
