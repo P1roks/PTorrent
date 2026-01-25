@@ -1,9 +1,11 @@
 import hashlib
+from pathlib import Path
 import re
 from dataclasses import dataclass
 from typing import Any, Self
 
 from bencoding import Bencode, BencodeDict, bencode
+from bencoding.typedefs import BencodeList
 
 
 def convert_to_parsable_dict(unparsable: BencodeDict) -> dict[str, Any]:
@@ -15,21 +17,22 @@ def convert_to_parsable_dict(unparsable: BencodeDict) -> dict[str, Any]:
 
 
 @dataclass
-class SingleFile:
+class SingleFileMode:
+    filename: Path
     length: int
 
     @classmethod
-    def from_bencode(cls, data: Bencode) -> Self:
-        if not isinstance(data, int):
-            err_msg = "Single file mode must have length of type int"
-            raise TypeError(err_msg)
-        return cls(length=data)
+    def from_bencode(cls, filename: bytes, length: int) -> Self:
+        return cls(
+            filename = Path(filename.decode()),
+            length = length
+        )
 
 
 @dataclass
-class MultiFile:
+class File:
     length: int
-    path: list[bytes]
+    path: Path
 
     @classmethod
     def from_bencode(cls, data: Bencode) -> Self:
@@ -38,18 +41,34 @@ class MultiFile:
             raise TypeError(err_msg)
 
         parsable = convert_to_parsable_dict(data)
-        valid_keys = cls.__annotations__.keys()
-        filtered = {k: v for k, v in parsable.items() if k in valid_keys}
-        return cls(**filtered)
+        path = Path()
+        for single in parsable["path"]:
+            path = path / single.decode()
+        return cls(
+            length = parsable["length"],
+            path = path
+        )
+
+@dataclass
+class MultiFileMode:
+    dir_name: Path
+    files: list[File]
+
+    @classmethod
+    def from_bencode(cls, dir_name:bytes, files: BencodeList) -> Self:
+        base_path = Path(dir_name.decode())
+        return cls(
+            dir_name = base_path,
+            files=[File.from_bencode(data=file) for file in files]
+        )
 
 
 @dataclass
 class Info:
     length: int
     piece_length: int
-    name: bytes
     pieces: list[bytes]
-    file: SingleFile | list[MultiFile]
+    file: SingleFileMode | MultiFileMode
     private: int | None = None
 
     @classmethod
@@ -61,14 +80,14 @@ class Info:
         parsable = convert_to_parsable_dict(data)
 
         if "files" in parsable:
-            unparsed_files = parsable.pop("files")
-            files = [MultiFile.from_bencode(file) for file in unparsed_files]
-            parsable["file"] = files
-            parsable["length"] = sum(file.length for file in files)
+            fileMode = MultiFileMode.from_bencode(dir_name=parsable["name"], files=parsable["files"])
+            length = sum(file.length for file in fileMode.files)
         elif "length" in parsable:
-            single_file_length = parsable.pop("length")
-            parsable["file"] = SingleFile.from_bencode(single_file_length)
-            parsable["length"] = single_file_length
+            fileMode = SingleFileMode.from_bencode(
+                length = parsable["length"],
+                filename= parsable["name"],
+            )
+            length = parsable["length"]
         else:
             err_msg = "No file info inside torrent file"
             raise TypeError(err_msg)
@@ -83,13 +102,17 @@ class Info:
             raise TypeError(err_msg)
 
         # divide pieces into an array, where each element is of length 20
-        parsable["pieces"] = [
-            pieces_blob[pos : pos + 20] for pos in range(0, len(pieces_blob), 20)
+        pieces = [
+            pieces_blob[pos:pos+20] for pos in range(0,len(pieces_blob),20)
         ]
 
-        valid_keys = cls.__annotations__.keys()
-        filtered = {k: v for k, v in parsable.items() if k in valid_keys}
-        return cls(**filtered)
+        return cls(
+            length = length, 
+            piece_length = parsable["piece_length"],
+            pieces = pieces,
+            file = fileMode,
+            private = parsable.get("private"),
+        )
 
 
 @dataclass
