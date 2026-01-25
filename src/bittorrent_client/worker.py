@@ -43,8 +43,9 @@ class Worker:
         self.piece_buffer: bytearray | None = None
         
         self.pending_requests: set[int] = set()
-        self.max_pipeline_size = 1
+        self.max_pipeline_size = 5
         
+        self.downloaded_bytes = 0
         self.last_keep_alive = asyncio.get_event_loop().time()
         
         self.__is_alive = True
@@ -92,9 +93,6 @@ class Worker:
             raise ValueError("Parsing failed: peer_id cannot be None")
 
         self.logger.info("Handshake successful with peer ID: %s", self.remote_peer_id.hex())
-        
-        await self.send_unchoke()
-
 
     async def __message_loop(self) -> None:
         while self.__is_alive:
@@ -220,25 +218,29 @@ class Worker:
         
         await self.__fill_request_pipeline()
 
+    # we want to send many block requests at once to speed things up
     async def __fill_request_pipeline(self) -> None:
         if self.peer_choking or self.current_piece_idx is None:
             return
 
-        if self.pending_requests:
-            return
-            
         piece = self.pieces_info.pieces[self.current_piece_idx]
         
+        requests_sent = 0
         for block_idx, status in enumerate(piece.blocks_status):
+            if len(self.pending_requests) >= self.max_pipeline_size:
+                break
+            
             if status == BlockStatus.MISSING:
                 offset, length = piece.get_block_begin_length(block_idx)
                 
                 await self.send_request(self.current_piece_idx, offset, length)
+                requests_sent += 1
                 
                 self.pending_requests.add(block_idx)
                 piece.change_block_status(block_idx, BlockStatus.PENDING)
-                self.logger.debug("Sent block request for piece %d, block %d", self.current_piece_idx, block_idx)
-                break
+        
+        if requests_sent > 0:
+            self.logger.debug("Sent %d block requests for piece %d", requests_sent, self.current_piece_idx)
 
     async def __handle_piece_payload(self, raw_data: bytes) -> None:
         if len(raw_data) < 8:
@@ -250,7 +252,7 @@ class Worker:
         block_data = raw_data[8:]
         
         if index != self.current_piece_idx:
-            self.logger.warning("Received block for piece %d, but currently working on %d", index, self.current_piece_idx)
+            self.logger.warning("Received block for piece %d, but currently handling %d", index, self.current_piece_idx)
             return
 
         piece = self.pieces_info.pieces[index]
@@ -262,6 +264,7 @@ class Worker:
             
             end = begin + len(block_data)
             self.piece_buffer[begin:end] = block_data
+            self.downloaded_bytes += len(block_data)
 
             self.logger.debug("Received block %d for piece %d. Total blocks downloaded: %d/%d", 
                              block_idx, index, len(piece.blocks_status) - piece.blocks_status.count(BlockStatus.MISSING) - len(self.pending_requests), len(piece.blocks_status))
@@ -312,10 +315,10 @@ class Worker:
         self.logger.debug("Sending 'HAVE' for piece %d", piece_idx)
         await self.__send_msg(PeerMessage.build({"msg_id": 4, "payload": piece_idx}))
     
-    async def send_unchoke(self) -> None:
-        self.logger.debug("Sending 'UNCHOKE'")
-        await self.__send_msg(PeerMessage.build({"msg_id": 1, "payload": None}))
-        self.am_choking = False
+    async def send_choke(self, choke: bool) -> None:
+        msg_id = 0 if choke else 1
+        self.logger.debug("Sending choke/unchoke message")
+        await self.__send_msg(PeerMessage.build({"msg_id": msg_id, "payload": None}))
 
     def close(self) -> None:
         if self.__is_alive:
