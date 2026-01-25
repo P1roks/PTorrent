@@ -4,10 +4,11 @@ import random
 from collections import Counter
 from pathlib import Path
 
-from bencoding import decode_file
+from bittorrent_client.io_manager import IOManager
+from bittorrent_client.torrent import Torrent
+from bittorrent_client.tracker_manager import Event, TrackerManager
 from bittorrent_client.peers_manager import PeersManager
 from bittorrent_client.pieces_handler import Pieces
-from bittorrent_client.torrent import to_torrent
 from bittorrent_client.tracker_manager import Event, TrackerManager
 from bittorrent_client.worker import Worker
 
@@ -16,32 +17,13 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 
-
-# mock implementation
-class IOManager:
-    def __init__(self, download_path: Path, pieces_info: Pieces):
-        self.download_path = download_path
-        self.pieces_info = pieces_info
-        self.logger = logging.getLogger(__name__)
-
-    def initialize_files(self):
-        self.logger.info("Initialize files")
-
-    def write_piece(self, index: int, data: bytes):
-        self.logger.info("Piece %d saved !!!", index)
-
-
 class TorrentManager:
-    def __init__(self, torrent_path: Path, download_path: Path) -> None:
+    def __init__(self, torrent: Torrent, download_path: Path) -> None:
         self.logger = logging.getLogger(__name__)
 
-        try:
-            self.torrent = to_torrent(decode_file(torrent_path))
-            self.info_hash = self.torrent.info_hash
-            self.peer_id = TorrentManager.__generate_peer_id()
-        except Exception as e:
-            self.logger.critical("Failed to parse torrent file: %s", e, exc_info=True)
-            raise
+        self.torrent = torrent
+        self.info_hash = self.torrent.info_hash
+        self.peer_id = TorrentManager.__generate_peer_id()
 
         self.pieces_info = Pieces.from_hashes(
             hashes=self.torrent.info.pieces,
@@ -50,7 +32,7 @@ class TorrentManager:
         )
         self.total_pieces = len(self.pieces_info.pieces)
 
-        self.io_manager = IOManager(download_path, self.pieces_info)
+        self.io_manager = IOManager(download_path, self.pieces_info, self.torrent.info.file)
         self.tracker_manager = TrackerManager(self.torrent, self.peer_id)
         self.peers_manager = PeersManager(
             self.pieces_info,
@@ -71,9 +53,9 @@ class TorrentManager:
         self.is_running = True
         self.logger.info("Starting TorrentManager")
 
-        # we are running IO operations in a thread pool to prevent blocking
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self.io_manager.initialize_files)
+        # this is blocking but running it using asyncio's run_in_executor
+        # would be incorrent, since the program later relies on the files existence
+        self.io_manager.initialize_files()
 
         await self.__tracker_request()
 
