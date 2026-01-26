@@ -7,7 +7,11 @@ from collections.abc import Callable
 from construct import ConstructError, Container
 
 from bittorrent_client.pieces_handler import BlockStatus, Pieces
-from bittorrent_client.structs import PeerHandshake, PeerMessage, PeerMessageBody
+from bittorrent_client.structs import (
+    PeerHandshake,
+    PeerMessage,
+    PeerMessageBody,
+)
 
 
 class Worker:
@@ -22,6 +26,7 @@ class Worker:
         on_piece_complete: Callable[[int, bytes], None],
         on_piece_failed: Callable[[int], None],
         on_worker_closed: Callable[["Worker"], None],
+        on_block_requested: Callable[[int, int, int], bytes | None],
     ) -> None:
         self.reader = reader
         self.writer = writer
@@ -33,6 +38,7 @@ class Worker:
         self.on_piece_complete = on_piece_complete
         self.on_piece_failed = on_piece_failed
         self.on_worker_closed = on_worker_closed
+        self.on_block_requested = on_block_requested
 
         self.remote_peer_id: bytes | None = None
         self.am_choking = True
@@ -206,8 +212,20 @@ class Worker:
             self.am_interested = True
             await self.send_interested()
 
-    async def __on_request(self, _: Container) -> None:
+    async def __on_request(self, payload: Container) -> None:
         self.logger.debug("Received request from peer")
+        if self.am_choking or not self.peer_interested:
+            return
+
+        index, begin, length = payload["index"], payload["begin"], payload["length"]
+        # do not send blocks bigger than 64KB
+        if length > 64 * 1024:
+            return
+        block = self.on_block_requested(index, begin, length)
+        if block is None:
+            self.logger.warning("Piece containing block missing!")
+            return
+        await self.send_piece(index, begin, block)
 
     async def __on_piece(self, piece_info: Container) -> None:
         await self.__handle_piece_payload(piece_info)
@@ -383,6 +401,11 @@ class Worker:
         msg_id = 0 if choke else 1
         self.logger.debug("Sending choke/unchoke message")
         await self.__send_msg(PeerMessage.build({"msg_id": msg_id, "payload": None}))
+
+    async def send_piece(self, index: int, begin: int, block: bytes) -> None:
+        self.logger.debug("Sending piece")
+        payload = {"index": index, "begin": begin, "block": block}
+        await self.__send_msg(PeerMessage.build({"msg_id": 7, "payload": payload}))
 
     def close(self) -> None:
         if self.__is_alive:

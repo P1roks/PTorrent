@@ -25,14 +25,14 @@ def handle_file(file: Path) -> BencodeDict:
 async def main() -> None:
     parser = ArgumentParser(prog="PTorrent")
     parser.add_argument("torrent_file", type=Path)
-    parser.add_argument("--dir", type=Path, default=Path("."))
+    parser.add_argument("--dir", type=Path, default=Path())
     parsed = parser.parse_args()
 
     try:
-       torrent = to_torrent(handle_file(parser.parse_args().torrent_file))
+        torrent = to_torrent(handle_file(parser.parse_args().torrent_file))
     except (ValueError, TypeError) as err:
-       print(f"ERROR: {err}")
-       sys.exit(1)
+        print(f"ERROR: {err}")
+        sys.exit(1)
 
     download_path = parsed.dir
     if not download_path.exists():
