@@ -1,7 +1,7 @@
 import hashlib
-from pathlib import Path
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Self
 
 from bencoding import Bencode, BencodeDict, bencode
@@ -24,8 +24,8 @@ class SingleFileMode:
     @classmethod
     def from_bencode(cls, filename: bytes, length: int) -> Self:
         return cls(
-            filename = Path(filename.decode()),
-            length = length
+            filename=Path(filename.decode()),
+            length=length,
         )
 
 
@@ -45,9 +45,10 @@ class File:
         for single in parsable["path"]:
             path = path / single.decode()
         return cls(
-            length = parsable["length"],
-            path = path
+            length=parsable["length"],
+            path=path,
         )
+
 
 @dataclass
 class MultiFileMode:
@@ -55,11 +56,11 @@ class MultiFileMode:
     files: list[File]
 
     @classmethod
-    def from_bencode(cls, dir_name:bytes, files: BencodeList) -> Self:
+    def from_bencode(cls, dir_name: bytes, files: BencodeList) -> Self:
         base_path = Path(dir_name.decode())
         return cls(
-            dir_name = base_path,
-            files=[File.from_bencode(data=file) for file in files]
+            dir_name=base_path,
+            files=[File.from_bencode(data=file) for file in files],
         )
 
 
@@ -80,12 +81,14 @@ class Info:
         parsable = convert_to_parsable_dict(data)
 
         if "files" in parsable:
-            fileMode = MultiFileMode.from_bencode(dir_name=parsable["name"], files=parsable["files"])
-            length = sum(file.length for file in fileMode.files)
+            file_mode = MultiFileMode.from_bencode(
+                dir_name=parsable["name"], files=parsable["files"]
+            )
+            length = sum(file.length for file in file_mode.files)
         elif "length" in parsable:
-            fileMode = SingleFileMode.from_bencode(
-                length = parsable["length"],
-                filename= parsable["name"],
+            file_mode = SingleFileMode.from_bencode(
+                length=parsable["length"],
+                filename=parsable["name"],
             )
             length = parsable["length"]
         else:
@@ -102,16 +105,14 @@ class Info:
             raise TypeError(err_msg)
 
         # divide pieces into an array, where each element is of length 20
-        pieces = [
-            pieces_blob[pos:pos+20] for pos in range(0,len(pieces_blob),20)
-        ]
+        pieces = [pieces_blob[pos : pos + 20] for pos in range(0, len(pieces_blob), 20)]
 
         return cls(
-            length = length, 
-            piece_length = parsable["piece_length"],
-            pieces = pieces,
-            file = fileMode,
-            private = parsable.get("private"),
+            length=length,
+            piece_length=parsable["piece_length"],
+            pieces=pieces,
+            file=file_mode,
+            private=parsable.get("private"),
         )
 
 

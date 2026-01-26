@@ -19,6 +19,7 @@ class PeersManager:
         peer_id: str,
         info_hash: bytes,
         on_worker_finished_piece: Callable[[int, bytes], None],
+        on_block_requested: Callable[[int, int, int], bytes | None],
     ) -> None:
         self.pieces = pieces
         self.workers: list[Worker] = []
@@ -31,6 +32,7 @@ class PeersManager:
         self.info_hash = info_hash
 
         self.__on_worker_finished_piece = on_worker_finished_piece
+        self.__on_block_requested = on_block_requested
 
     async def start_worker(self, peer_ip: str, port: int) -> None:
         # dont't connect if at the limit
@@ -59,6 +61,7 @@ class PeersManager:
                 on_piece_complete=self.__on_worker_finished_piece,
                 on_piece_failed=self.__on_worker_failed_piece,
                 on_worker_closed=self.__on_worker_closed,
+                on_block_requested=self.__on_block_requested,
             )
 
             self.workers.append(worker)

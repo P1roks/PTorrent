@@ -5,10 +5,9 @@ from collections import Counter
 from pathlib import Path
 
 from bittorrent_client.io_manager import IOManager
-from bittorrent_client.torrent import Torrent
-from bittorrent_client.tracker_manager import Event, TrackerManager
 from bittorrent_client.peers_manager import PeersManager
 from bittorrent_client.pieces_handler import Pieces
+from bittorrent_client.torrent import Torrent
 from bittorrent_client.tracker_manager import Event, TrackerManager
 from bittorrent_client.worker import Worker
 
@@ -16,6 +15,7 @@ logging.basicConfig(
     level=logging.DEBUG,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
+
 
 class TorrentManager:
     def __init__(self, torrent: Torrent, download_path: Path) -> None:
@@ -32,13 +32,16 @@ class TorrentManager:
         )
         self.total_pieces = len(self.pieces_info.pieces)
 
-        self.io_manager = IOManager(download_path, self.pieces_info, self.torrent.info.file)
+        self.io_manager = IOManager(
+            download_path, self.pieces_info, self.torrent.info.file
+        )
         self.tracker_manager = TrackerManager(self.torrent, self.peer_id)
         self.peers_manager = PeersManager(
             self.pieces_info,
             self.peer_id,
             self.info_hash,
             self.__on_worker_finished_piece,
+            self.io_manager.fetch_block,
         )
 
         self.peer_tasks: set[asyncio.Task[None]] = set()

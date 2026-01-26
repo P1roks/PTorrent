@@ -19,8 +19,8 @@ from construct import (
     Prefixed,
     Struct,
     Switch,
-    this,
 )
+from construct.expr import this
 
 
 class IpAddressAdapter(Adapter):
