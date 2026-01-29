@@ -40,7 +40,7 @@ class Worker:
         
         self.peer_bitfield: bytearray = bytearray()
         self.current_piece_idx: int | None = None
-        self.piece_buffer: bytearray | None = None
+        self.piece_buffer: bytearray = bytearray()
         
         self.pending_requests: set[int] = set()
         self.max_pipeline_size = 5
@@ -297,7 +297,7 @@ class Worker:
 
     def __reset_state(self) -> None:
         self.current_piece_idx = None
-        self.piece_buffer = None
+        self.piece_buffer = bytearray()
         self.pending_requests.clear()
 
     async def __send_msg(self, data: bytes) -> None:
