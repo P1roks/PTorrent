@@ -183,11 +183,22 @@ class Worker:
     async def __on_cancel(self, _) -> None:
         self.logger.debug("Received cancel from peer")
 
-    def has_piece(self, piece_idx: int) -> bool:
+    def __get_bit_mask(self, piece_idx: int) -> tuple[int, int]:
         byte_idx = piece_idx // 8
-        bit_idx = 7 - (piece_idx % 8)
-        return (byte_idx < len(self.peer_bitfield) and
-                bool((self.peer_bitfield[byte_idx] >> bit_idx) & 1))
+        # bitfield is in big endian order and piece of index 0 (relative to byte)
+        # corresponds to high bit in this byte (which is leftmost bit), 
+        # hence the subtraction
+        bit_offset = 7 - (piece_idx % 8)
+
+        mask = 1 << bit_offset
+        return byte_idx, mask
+
+    def has_piece(self, piece_idx: int) -> bool:
+        byte_idx, mask = self.__get_bit_mask(piece_idx)
+        if byte_idx >= len(self.peer_bitfield):
+            return False
+
+        return bool(self.peer_bitfield[byte_idx] & mask)
 
     def __has_needed_pieces(self) -> bool:
         for i in range(len(self.pieces_info.pieces)):
@@ -196,10 +207,9 @@ class Worker:
         return False
 
     def __update_bitfield(self, piece_idx: int) -> None:
-        byte_idx = piece_idx // 8
-        bit_idx = 7 - (piece_idx % 8)
+        byte_idx, mask = self.__get_bit_mask(piece_idx)
         if byte_idx < len(self.peer_bitfield):
-            self.peer_bitfield[byte_idx] |= (1 << bit_idx)
+            self.peer_bitfield[byte_idx] |= mask
 
     async def assign_piece(self, piece_idx: int) -> None:
         if self.current_piece_idx is not None:
