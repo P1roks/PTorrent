@@ -7,7 +7,7 @@ from typing import Callable
 from construct import ConstructError
 
 from bittorrent_client.pieces_handler import Pieces, BlockStatus
-from bittorrent_client.structs import PeerHandshake, PeerMessage
+from bittorrent_client.structs import PeerHandshake, PeerMessage, PeerMessageBody
 
 class Worker:
     def __init__(self, 
@@ -107,14 +107,14 @@ class Worker:
 
                 data = await self.reader.readexactly(length)
                 self.last_keep_alive = asyncio.get_event_loop().time()
-                
-                msg_id = data[0]
-                payload = data[1:]
-                
-                await self.handle_message(msg_id, payload)
 
+                message = PeerMessageBody.parse(data)
+                await self.handle_message(message)
             except asyncio.TimeoutError:
                 self.logger.warning("Peer timed out (130s), closing connection")
+                break
+            except ConstructError:
+                self.logger.warning("Peer sent invalid message")
                 break
             except asyncio.IncompleteReadError:
                 self.logger.warning("Incomplete read from peer")
@@ -123,18 +123,18 @@ class Worker:
                 self.logger.error("Unexpected error in message loop: %s", e, exc_info=True)
                 break
 
-    async def handle_message(self, msg_id: int, payload: bytes) -> None:
+    async def handle_message(self, message) -> None:
         handlers = {
             0: self.__on_choke, 1: self.__on_unchoke, 2: self.__on_interested,
             3: self.__on_not_interested, 4: self.__on_have, 5: self.__on_bitfield,
             6: self.__on_request, 7: self.__on_piece, 8: self.__on_cancel,
         }
-        handler = handlers.get(msg_id)
+        handler = handlers.get(message.msg_id)
         if handler:
-            self.logger.debug("Received message ID: %d", msg_id)
-            await handler(payload)
+            self.logger.debug("Received message ID: %d", message.msg_id)
+            await handler(message.payload)
         else:
-            self.logger.warning("Received unknown message ID: %d", msg_id)
+            self.logger.warning("Received unknown message ID: %d", message.msg_id)
     
     async def __on_choke(self, _) -> None:
         self.logger.info("Peer has choked us")
@@ -158,8 +158,7 @@ class Worker:
         self.logger.debug("Peer is not interested")
         self.peer_interested = False
 
-    async def __on_have(self, payload: bytes) -> None:
-        piece_idx = int.from_bytes(payload, 'big')
+    async def __on_have(self, piece_idx: int) -> None:
         self.logger.debug("Peer has piece %d", piece_idx)
         self.__update_bitfield(piece_idx)
 
@@ -168,20 +167,20 @@ class Worker:
             self.am_interested = True
             await self.send_interested()
 
-    async def __on_bitfield(self, payload: bytes) -> None:
+    async def __on_bitfield(self, payload) -> None:
         self.logger.info("Received bitfield of length %d", len(payload))
         self.peer_bitfield = bytearray(payload)
         if not self.am_interested and self.__has_needed_pieces():
             self.am_interested = True
             await self.send_interested()
     
-    async def __on_request(self, payload: bytes) -> None:
+    async def __on_request(self, _) -> None:
         self.logger.debug("Received request from peer")
 
-    async def __on_piece(self, payload: bytes) -> None:
-        await self.__handle_piece_payload(payload)
+    async def __on_piece(self, piece_info) -> None:
+        await self.__handle_piece_payload(piece_info)
         
-    async def __on_cancel(self, payload: bytes) -> None:
+    async def __on_cancel(self, _) -> None:
         self.logger.debug("Received cancel from peer")
 
     def has_piece(self, piece_idx: int) -> bool:
@@ -242,14 +241,10 @@ class Worker:
         if requests_sent > 0:
             self.logger.debug("Sent %d block requests for piece %d", requests_sent, self.current_piece_idx)
 
-    async def __handle_piece_payload(self, raw_data: bytes) -> None:
-        if len(raw_data) < 8:
-            self.logger.warning("Malformed 'piece' message received")
-            return
-            
-        index = int.from_bytes(raw_data[0:4], 'big')
-        begin = int.from_bytes(raw_data[4:8], 'big')
-        block_data = raw_data[8:]
+    async def __handle_piece_payload(self, piece_info) -> None:
+        index = piece_info.index
+        begin = piece_info.begin
+        block_data = piece_info.block
         
         if index != self.current_piece_idx:
             self.logger.warning("Received block for piece %d, but currently handling %d", index, self.current_piece_idx)
