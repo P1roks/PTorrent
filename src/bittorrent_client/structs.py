@@ -122,7 +122,7 @@ PeerMessageBody = Struct(
             6: "request" / RequestPayload,
 
             # used to send a block of data (a subset of piece)
-            7: "piece" / GreedyBytes,
+            7: "piece" / PiecePayload,
 
             # used to cancel block request
             8: "cancel" / RequestPayload,
