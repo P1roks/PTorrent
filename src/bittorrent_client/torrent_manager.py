@@ -2,10 +2,10 @@ import asyncio
 import logging
 from collections import Counter
 from pathlib import Path
+import random
 
 from bencoding import decode_file
 from bittorrent_client.torrent import to_torrent
-from bittorrent_client.util import generate_peer_id
 from bittorrent_client.tracker_manager import Event, TrackerManager
 from bittorrent_client.peers_manager import PeersManager
 from bittorrent_client.pieces_handler import Pieces 
@@ -34,7 +34,7 @@ class TorrentManager:
         try:
             self.torrent = to_torrent(decode_file(torrent_path))
             self.info_hash = self.torrent.info_hash
-            self.peer_id = generate_peer_id()
+            self.peer_id = TorrentManager.__generate_peer_id()
         except Exception as e:
             self.logger.critical("Failed to parse torrent file: %s", e, exc_info=True)
             raise
@@ -110,7 +110,7 @@ class TorrentManager:
             try:
                 if not self.missing_pieces:
                     self.logger.info("Download complete")
-                    await asyncio.sleep(30)
+                    await self.stop()
                     continue
 
                 worker = self.peers_manager.get_free_worker()
@@ -169,3 +169,7 @@ class TorrentManager:
             for worker in self.peers_manager.workers:
                 if worker.is_alive():
                     asyncio.create_task(worker.send_have(index))
+
+    @staticmethod
+    def __generate_peer_id() -> str:
+        return f"-PT0001-{random.randint(100000000000, 999999999999)}"
