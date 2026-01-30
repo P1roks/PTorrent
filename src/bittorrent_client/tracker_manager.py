@@ -28,8 +28,9 @@ class UDPTrackerProtocol(asyncio.DatagramProtocol):
     def error_received(self, exc: Exception) -> None:
         del exc
 
+
 # we don't use auto, because we need to send the number corresponding to the event
-# to the tracker 
+# to the tracker
 class Event(Enum):
     NONE = 0
     COMPLETED = 1
@@ -46,6 +47,7 @@ class Event(Enum):
                 return "stopped"
             case self.NONE:
                 return ""
+
 
 class TrackerManager:
     def __init__(self, torrent: Torrent, peer_id: str) -> None:
@@ -79,7 +81,14 @@ class TrackerManager:
             return []
 
     # Some functions are better as unbroken monoliths
-    async def __request_http_tracker(self, tracker_url: str, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]: #noqa: PLR0911, PLR0912, PLR0915, C901
+    async def __request_http_tracker(
+        self,
+        tracker_url: str,
+        downloaded: int,
+        left: int,
+        uploaded: int,
+        event: Event,
+    ) -> list[tuple[str, int]]:
         print(f"Querying: {tracker_url}")
         try:
             parsed = urllib.parse.urlparse(tracker_url)
@@ -154,7 +163,7 @@ class TrackerManager:
 
             try:
                 response_dict = bdecode(body)
-            except (ValueError) as e:
+            except ValueError as e:
                 print(
                     "WARN: Bencode decoding response from",
                     f"tracker '{tracker_url}' failed: {e}",
@@ -185,12 +194,19 @@ class TrackerManager:
             )
             return []
         # last resort check, application can't crash
-        except Exception as e: #noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             print(f"WARN: Unexpected error for tracker '{tracker_url}': {e}")
             return []
 
     # Some functions are better as unbroken monoliths
-    async def __request_udp_tracker(self, url: str, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]: #noqa: PLR0911, PLR0912, C901
+    async def __request_udp_tracker(
+        self,
+        url: str,
+        downloaded: int,
+        left: int,
+        uploaded: int,
+        event: Event,
+    ) -> list[tuple[str, int]]:
         print(f"Querying: {url}")
         transport = None
 
@@ -203,7 +219,8 @@ class TrackerManager:
             try:
                 transport, protocol = await asyncio.wait_for(
                     loop.create_datagram_endpoint(
-                        UDPTrackerProtocol, remote_addr=(parsed.hostname, parsed.port),
+                        UDPTrackerProtocol,
+                        remote_addr=(parsed.hostname, parsed.port),
                     ),
                     timeout=5.0,
                 )
@@ -217,9 +234,11 @@ class TrackerManager:
             try:
                 tx_id = random.getrandbits(32)
                 # TODO: retry request if not successful
-                transport.sendto(UDPConnectReq.build(
-                    {"conn_id": 0x41727101980, "action": 0, "tx_id": tx_id},
-                ))
+                transport.sendto(
+                    UDPConnectReq.build(
+                        {"conn_id": 0x41727101980, "action": 0, "tx_id": tx_id},
+                    ),
+                )
                 resp = UDPConnectResp.parse(
                     await asyncio.wait_for(protocol.packets.get(), timeout=5.0),
                 )
@@ -241,21 +260,25 @@ class TrackerManager:
 
             try:
                 # TODO: retry request if not successful
-                transport.sendto(UDPAnnounceReq.build({
-                    "conn_id": resp.conn_id,
-                    "action": 1,
-                    "tx_id": tx_id,
-                    "info_hash": self.torrent.info_hash,
-                    "peer_id": self.peer_id.encode(),
-                    "downloaded": downloaded,
-                    "left": left,
-                    "uploaded": uploaded,
-                    "event": event.value,
-                    "ip": 0,
-                    "key": random.getrandbits(32),
-                    "num_want": -1,
-                    "port": 6881,
-                }))
+                transport.sendto(
+                    UDPAnnounceReq.build(
+                        {
+                            "conn_id": resp.conn_id,
+                            "action": 1,
+                            "tx_id": tx_id,
+                            "info_hash": self.torrent.info_hash,
+                            "peer_id": self.peer_id.encode(),
+                            "downloaded": downloaded,
+                            "left": left,
+                            "uploaded": uploaded,
+                            "event": event.value,
+                            "ip": 0,
+                            "key": random.getrandbits(32),
+                            "num_want": -1,
+                            "port": 6881,
+                        },
+                    ),
+                )
                 ann_resp = UDPAnnounceResp.parse(
                     await asyncio.wait_for(protocol.packets.get(), timeout=5.0),
                 )
@@ -270,20 +293,42 @@ class TrackerManager:
                 print(f"WARN: UDP announce parse error for tracker '{url}': {e}")
                 return []
         # last resort check, application can't crash
-        except Exception as e: #noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             print(f"WARN: Unexpected error for tracker '{url}': {e}")
             return []
         finally:
             if transport is not None:
                 transport.close()
 
-    async def __request_single_tracker(self, url: str, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]:
+    async def __request_single_tracker(
+        self,
+        url: str,
+        downloaded: int,
+        left: int,
+        uploaded: int,
+        event: Event,
+    ) -> list[tuple[str, int]]:
         if url.startswith("udp://"):
-            return await self.__request_udp_tracker(url, downloaded, left, uploaded, event)
+            return await self.__request_udp_tracker(
+                url,
+                downloaded,
+                left,
+                uploaded,
+                event,
+            )
         return await self.__request_http_tracker(url, downloaded, left, uploaded, event)
 
-    async def get_all_peers(self, downloaded: int, left: int, uploaded: int, event: Event) -> list[tuple[str, int]]:
-        tasks = [self.__request_single_tracker(url, downloaded, left, uploaded, event) for url in self.trackers]
+    async def get_all_peers(
+        self,
+        downloaded: int,
+        left: int,
+        uploaded: int,
+        event: Event,
+    ) -> list[tuple[str, int]]:
+        tasks = [
+            self.__request_single_tracker(url, downloaded, left, uploaded, event)
+            for url in self.trackers
+        ]
 
         results = await asyncio.gather(*tasks)
 

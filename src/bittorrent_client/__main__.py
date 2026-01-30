@@ -27,8 +27,10 @@ async def main() -> None:
     torrent_manager = TorrentManager(parser.parse_args().torrent_file, Path("blob"))
     await torrent_manager.start()
 
+
 def start() -> None:
     asyncio.run(main())
+
 
 if __name__ == "__main__":
     start()
