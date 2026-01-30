@@ -2,9 +2,9 @@ import asyncio
 import logging
 
 import hashlib
-from typing import Callable 
+from typing import Callable
 
-from construct import ConstructError
+from construct import ConstructError, Container
 
 from bittorrent_client.pieces_handler import Pieces, BlockStatus
 from bittorrent_client.structs import PeerHandshake, PeerMessage, PeerMessageBody
@@ -109,6 +109,9 @@ class Worker:
                 self.last_keep_alive = asyncio.get_event_loop().time()
 
                 message = PeerMessageBody.parse(data)
+                if message is None:
+                    continue
+
                 await self.handle_message(message)
             except asyncio.TimeoutError:
                 self.logger.warning("Peer timed out (130s), closing connection")
@@ -123,7 +126,7 @@ class Worker:
                 self.logger.error("Unexpected error in message loop: %s", e, exc_info=True)
                 break
 
-    async def handle_message(self, message) -> None:
+    async def handle_message(self, message: Container) -> None:
         handlers = {
             0: self.__on_choke, 1: self.__on_unchoke, 2: self.__on_interested,
             3: self.__on_not_interested, 4: self.__on_have, 5: self.__on_bitfield,
@@ -167,7 +170,7 @@ class Worker:
             self.am_interested = True
             await self.send_interested()
 
-    async def __on_bitfield(self, payload) -> None:
+    async def __on_bitfield(self, payload: bytes) -> None:
         self.logger.info("Received bitfield of length %d", len(payload))
         self.peer_bitfield = bytearray(payload)
         if not self.am_interested and self.__has_needed_pieces():
@@ -177,7 +180,7 @@ class Worker:
     async def __on_request(self, _) -> None:
         self.logger.debug("Received request from peer")
 
-    async def __on_piece(self, piece_info) -> None:
+    async def __on_piece(self, piece_info: Container) -> None:
         await self.__handle_piece_payload(piece_info)
         
     async def __on_cancel(self, _) -> None:
@@ -251,7 +254,7 @@ class Worker:
         if requests_sent > 0:
             self.logger.debug("Sent %d block requests for piece %d", requests_sent, self.current_piece_idx)
 
-    async def __handle_piece_payload(self, piece_info) -> None:
+    async def __handle_piece_payload(self, piece_info: Container) -> None:
         index = piece_info.index
         begin = piece_info.begin
         block_data = piece_info.block
@@ -312,7 +315,7 @@ class Worker:
         self.logger.debug("Sending 'INTERESTED'")
         await self.__send_msg(PeerMessage.build({"msg_id": 2, "payload": None}))
 
-    async def send_request(self, index, begin, length) -> None:
+    async def send_request(self, index: int, begin: int, length: int) -> None:
         payload = {"index": index, "begin": begin, "length": length}
         await self.__send_msg(PeerMessage.build({"msg_id": 6, "payload": payload}))
         

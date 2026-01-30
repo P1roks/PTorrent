@@ -8,7 +8,8 @@ from bencoding import decode_file
 from bittorrent_client.torrent import to_torrent
 from bittorrent_client.tracker_manager import Event, TrackerManager
 from bittorrent_client.peers_manager import PeersManager
-from bittorrent_client.pieces_handler import Pieces 
+from bittorrent_client.pieces_handler import Pieces
+from bittorrent_client.worker import Worker 
 
 logging.basicConfig(level=logging.DEBUG,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -134,7 +135,7 @@ class TorrentManager:
                 await asyncio.sleep(5)
 
     # we choose rarest piece to download first
-    def __get_rarest_missing_piece(self, target_worker) -> int | None:
+    def __get_rarest_missing_piece(self, target_worker: Worker) -> int | None:
         if not target_worker.peer_bitfield:
             self.logger.debug("Target worker %s has no bitfield", target_worker.peer_ip)
             return None
