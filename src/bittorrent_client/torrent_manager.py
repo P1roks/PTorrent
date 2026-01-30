@@ -64,12 +64,12 @@ class TorrentManager:
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, self.io_manager.initialize_files)
 
-        await self._tracker_request()
+        await self.__tracker_request()
 
         try:
             # run functions concurrently
             await asyncio.gather(
-                self._download_logic_loop(),
+                self.__download_logic_loop(),
                 self.peers_manager.choke_unchoke_loop()
             )
         except Exception as e:
@@ -82,7 +82,7 @@ class TorrentManager:
         await self.peers_manager.stop_all()
 
     # TODO: send requests periodically, at specific interval returned by tracker (requires modifying TrackerManager)
-    async def _tracker_request(self) -> None:
+    async def __tracker_request(self) -> None:
         try:
             self.logger.info("Requesting peers from tracker")
 
@@ -105,7 +105,7 @@ class TorrentManager:
         except Exception as e:
             self.logger.error("Error in tracker announce request: %s", e, exc_info=True)
 
-    async def _download_logic_loop(self) -> None:
+    async def __download_logic_loop(self) -> None:
         while self.is_running:
             try:
                 if not self.missing_pieces:
@@ -116,7 +116,7 @@ class TorrentManager:
                 worker = self.peers_manager.get_free_worker()
                 
                 if worker:
-                    piece_idx = self._get_rarest_missing_piece(worker)
+                    piece_idx = self.__get_rarest_missing_piece(worker)
                     
                     if piece_idx is not None:
                         try:
@@ -134,9 +134,15 @@ class TorrentManager:
                 await asyncio.sleep(5)
 
     # we choose rarest piece to download first
-    def _get_rarest_missing_piece(self, target_worker) -> int | None:
+    def __get_rarest_missing_piece(self, target_worker) -> int | None:
         if not target_worker.peer_bitfield:
             self.logger.debug("Target worker %s has no bitfield", target_worker.peer_ip)
+            return None
+
+        candidates = [idx for idx in self.missing_pieces if target_worker.has_piece(idx)]
+        
+        if not candidates:
+            self.logger.debug("No candidate pieces found for worker %s", target_worker.peer_ip)
             return None
 
         frequency = Counter()
@@ -145,19 +151,11 @@ class TorrentManager:
             if not w.is_alive() or not w.peer_bitfield:
                 continue
             
-            for idx in self.missing_pieces:
+            for idx in candidates:
                 if w.has_piece(idx):
                     frequency[idx] += 1
 
-        candidates = [idx for idx in self.missing_pieces if target_worker.has_piece(idx)]
-        
-        if not candidates:
-            self.logger.debug("No candidate pieces found for worker %s", target_worker.peer_ip)
-            return None
-
-        candidates.sort(key=lambda x: frequency[x])
-        
-        return candidates[0]
+        return min(candidates, key=lambda c: frequency[c])
 
     def handle_piece_complete(self, index: int) -> None:
         if index in self.missing_pieces:
