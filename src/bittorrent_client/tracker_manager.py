@@ -2,7 +2,7 @@ import asyncio
 import random
 import ssl
 import urllib.parse
-from enum import Enum, auto
+from enum import Enum
 
 from construct import ConstructError
 
@@ -28,6 +28,8 @@ class UDPTrackerProtocol(asyncio.DatagramProtocol):
     def error_received(self, exc: Exception) -> None:
         del exc
 
+# we don't use auto, because we need to send the number corresponding to the event
+# to the tracker 
 class Event(Enum):
     NONE = 0
     COMPLETED = 1
