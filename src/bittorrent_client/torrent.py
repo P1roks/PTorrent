@@ -9,9 +9,10 @@ from bencoding import Bencode, BencodeDict, bencode
 def convert_to_parsable_dict(unparsable: BencodeDict) -> dict[str, Any]:
     return {
         # replace needed for fields like "piece length" or "announce-list"
-        k.decode().replace(" ", "_").replace("-","_"): v
+        k.decode().replace(" ", "_").replace("-", "_"): v
         for k, v in unparsable.items()
     }
+
 
 @dataclass
 class SingleFile:
@@ -23,6 +24,7 @@ class SingleFile:
             err_msg = "Single file mode must have length of type int"
             raise TypeError(err_msg)
         return cls(length=data)
+
 
 @dataclass
 class MultiFile:
@@ -39,6 +41,7 @@ class MultiFile:
         valid_keys = cls.__annotations__.keys()
         filtered = {k: v for k, v in parsable.items() if k in valid_keys}
         return cls(**filtered)
+
 
 @dataclass
 class Info:
@@ -81,12 +84,13 @@ class Info:
 
         # divide pieces into an array, where each element is of length 20
         parsable["pieces"] = [
-            pieces_blob[pos:pos+20] for pos in range(0,len(pieces_blob),20)
+            pieces_blob[pos : pos + 20] for pos in range(0, len(pieces_blob), 20)
         ]
 
         valid_keys = cls.__annotations__.keys()
         filtered = {k: v for k, v in parsable.items() if k in valid_keys}
         return cls(**filtered)
+
 
 @dataclass
 class Torrent:
@@ -122,6 +126,7 @@ class Torrent:
         valid_keys = cls.__annotations__.keys()
         filtered = {k: v for k, v in parsable.items() if k in valid_keys}
         return cls(**filtered)
+
 
 def to_torrent(data: Bencode) -> Torrent:
     try:

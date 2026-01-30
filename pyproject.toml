@@ -25,7 +25,7 @@ dev = [
 
 [tool.ruff.lint]
 select = ["ALL"]
-ignore = ["T", "D", "S", "TRY300", "TD"]
+ignore = ["T", "D", "S", "TRY300", "TD", "PLR0913"]
 
 [tool.ruff.format]
 quote-style = "double"

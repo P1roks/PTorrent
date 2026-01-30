@@ -2,23 +2,23 @@ from construct import (
     Adapter,
     Byte,
     Bytes,
+    Const,
     Container,
+    GreedyBytes,
     GreedyRange,
+    If,
     Int8ub,
     Int16ub,
     Int32sb,
     Int32ub,
     Int64ub,
     ListContainer,
-    Pass,
-    Struct,
-    Const,
     Optional,
-    If,
-    Switch,
-    GreedyBytes,
-    Prefixed,
     Padding,
+    Pass,
+    Prefixed,
+    Struct,
+    Switch,
     this,
 )
 
@@ -102,36 +102,36 @@ PiecePayload = Struct(
 PeerMessageBody = Struct(
     # if msg_id is empty, then the message is a Keep-alive
     "msg_id" / Optional(Int8ub),
-
-    "payload" / If(this.msg_id is not None,
-        Switch(this.msg_id, {
-            # No payload - only a notifiaction to change the internal state
-            0: "choke" / Pass,
-            1: "unchoke" / Pass,
-            2: "interested" / Pass,
-            3: "uninterested" / Pass,
-            
-            # single number
-            4: "have" / Int32ub,
-
-            # binary blob signaling which pieces the peer already has
-            # only send immediately after handshake
-            5: "bitfield" / GreedyBytes,
-
-            # used to request a block of data
-            6: "request" / RequestPayload,
-
-            # used to send a block of data (a subset of piece)
-            7: "piece" / PiecePayload,
-
-            # used to cancel block request
-            8: "cancel" / RequestPayload,
-        }, default=GreedyBytes) # default is needed because of various extensions
-    )
+    "payload"
+    / If(
+        this.msg_id is not None,
+        Switch(
+            this.msg_id,
+            {
+                # No payload - only a notifiaction to change the internal state
+                0: "choke" / Pass,
+                1: "unchoke" / Pass,
+                2: "interested" / Pass,
+                3: "uninterested" / Pass,
+                # single number
+                4: "have" / Int32ub,
+                # binary blob signaling which pieces the peer already has
+                # only send immediately after handshake
+                5: "bitfield" / GreedyBytes,
+                # used to request a block of data
+                6: "request" / RequestPayload,
+                # used to send a block of data (a subset of piece)
+                7: "piece" / PiecePayload,
+                # used to cancel block request
+                8: "cancel" / RequestPayload,
+            },
+            default=GreedyBytes,
+        ),  # default is needed because of various extensions
+    ),
 )
 
 # Prefixed processes data of format: [len][data of length len]
 PeerMessage = Prefixed(
-    lengthfield = Int32ub,
-    subcon = PeerMessageBody
+    lengthfield=Int32ub,
+    subcon=PeerMessageBody,
 )

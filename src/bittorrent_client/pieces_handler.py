@@ -5,17 +5,19 @@ from typing import Self
 
 BLOCK_LENGTH = 16 * 1024
 
+
 class BlockStatus(Enum):
     MISSING = auto()
     PENDING = auto()
     DOWNLOADED = auto()
+
 
 @dataclass
 class Piece:
     hash: bytes
     length: int
     blocks_status: list[BlockStatus]
-    block_length: int = 1024 * 16 # 16KB
+    block_length: int = 1024 * 16  # 16KB
     downloaded: bool = False
 
     def get_block_begin_length(self, block_idx: int) -> tuple[int, int]:
@@ -30,6 +32,7 @@ class Piece:
 
     def change_block_status(self, block_idx: int, new_status: BlockStatus) -> None:
         self.blocks_status[block_idx] = new_status
+
 
 @dataclass
 class Pieces:

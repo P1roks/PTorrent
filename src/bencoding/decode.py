@@ -130,6 +130,7 @@ def decode_file(path: Path) -> Bencode:
         file_bytes = file.read()
         return bdecode(file_bytes)
 
+
 def bdecode(bytes_seq: bytes) -> Bencode:
     decoder = BencodeDecoder(bytes_seq)
     res = decoder.decode()

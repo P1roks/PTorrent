@@ -11,7 +11,7 @@ def bencode(data: Bencode) -> bytes:
             return b"l" + b"".join(bencode(elem) for elem in data) + b"e"
         case dict():
             encoded_items = b"".join(
-                bencode(k) + bencode(v) for k,v in
-                sorted(data.items(), key=lambda v: v[0])
+                bencode(k) + bencode(v)
+                for k, v in sorted(data.items(), key=lambda v: v[0])
             )
             return b"d" + encoded_items + b"e"
