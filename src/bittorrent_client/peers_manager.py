@@ -2,19 +2,30 @@ import asyncio
 import logging
 import random
 
+from typing import Callable
+
 from bittorrent_client.pieces_handler import Pieces, BlockStatus
 from bittorrent_client.worker import Worker
 
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
 class PeersManager:
-    def __init__(self, pieces: Pieces, torrent_manager) -> None:
+    def __init__(self, 
+                 pieces: Pieces, 
+                 peer_id: str, 
+                 info_hash: bytes, 
+                 on_worker_finished_piece: Callable[[int, bytes], None]) -> None:
+
         self.pieces = pieces
-        self.torrent_manager = torrent_manager
         self.workers: list[Worker] = []
         self.peer_limit = 50
         self.__is_running = True
         self.logger = logging.getLogger("PeersManager")
+
+        self.peer_id = peer_id
+        self.info_hash = info_hash
+
+        self.__on_worker_finished_piece = on_worker_finished_piece
 
     async def start_worker(self, peer_ip: str, port: int) -> None:
         # dont't connect if at the limit
@@ -31,7 +42,7 @@ class PeersManager:
             reader, writer = await asyncio.wait_for(asyncio.open_connection(peer_ip, port), timeout=5)
             
             worker = Worker(
-                reader, writer, peer_ip, self.pieces, self.torrent_manager.peer_id, self.torrent_manager.info_hash,
+                reader, writer, peer_ip, self.pieces, self.peer_id, self.info_hash,
                 on_piece_complete=self.__on_worker_finished_piece,
                 on_piece_failed=self.__on_worker_failed_piece,
                 on_worker_closed=self.__on_worker_closed
@@ -52,11 +63,6 @@ class PeersManager:
             if w.is_alive() and w.current_piece_idx is None and not w.peer_choking:
                 return w
         return None
-
-    def __on_worker_finished_piece(self, index: int, data: bytes) -> None:
-        self.logger.debug("Worker finished piece %d", index)
-        self.torrent_manager.io_manager.write_piece(index, data)
-        self.torrent_manager.handle_piece_complete(index)
 
     def __on_worker_failed_piece(self, index: int) -> None:
         self.logger.debug("Worker failed piece %d", index)
