@@ -2,7 +2,6 @@ import asyncio
 import hashlib
 import logging
 import math
-
 from collections.abc import Callable
 
 from construct import ConstructError, Container
@@ -198,8 +197,8 @@ class Worker:
     async def __on_bitfield(self, payload: bytes) -> None:
         if len(payload) != self.peer_bitfield_len:
             self.logger.error(
-                    "Received bitfield of length %d, expected length: %d", 
-                    len(payload), self.peer_bitfield_len
+                    "Received bitfield of length %d, expected length: %d",
+                    len(payload), self.peer_bitfield_len,
             )
             return
         self.peer_bitfield = bytearray(payload)
