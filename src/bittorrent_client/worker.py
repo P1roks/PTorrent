@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
 import logging
+import math
+
 from collections.abc import Callable
 
 from construct import ConstructError, Container
@@ -39,7 +41,8 @@ class Worker:
         self.peer_choking = True
         self.peer_interested = False
 
-        self.peer_bitfield: bytearray = bytearray()
+        self.peer_bitfield_len = math.ceil(len(self.pieces_info.pieces) / 8)
+        self.peer_bitfield: bytearray = bytearray(self.peer_bitfield_len)
         self.current_piece_idx: int | None = None
         self.piece_buffer: bytearray = bytearray()
 
@@ -193,7 +196,12 @@ class Worker:
             await self.send_interested()
 
     async def __on_bitfield(self, payload: bytes) -> None:
-        self.logger.info("Received bitfield of length %d", len(payload))
+        if len(payload) != self.peer_bitfield_len:
+            self.logger.error(
+                    "Received bitfield of length %d, expected length: %d", 
+                    len(payload), self.peer_bitfield_len
+            )
+            return
         self.peer_bitfield = bytearray(payload)
         if not self.am_interested and self.__has_needed_pieces():
             self.am_interested = True
@@ -349,6 +357,10 @@ class Worker:
         self.pending_requests.clear()
 
     async def __send_msg(self, data: bytes) -> None:
+        if not self.__is_alive:
+            self.logger.warning("Tried to send message to dead peer")
+            return
+
         try:
             self.writer.write(data)
             await self.writer.drain()

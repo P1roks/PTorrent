@@ -130,19 +130,18 @@ class PeersManager:
 
         # unchoke 4 best peers
         unchoke_slots = 4
-        top_uploaders = interested_workers[:unchoke_slots]
+        unchoke_set = set(interested_workers[:unchoke_slots])
 
         # unchoke random peer to discover better speed (optimistic unchoke)
-        optimistically_unchoked = None
         rest = interested_workers[unchoke_slots:]
         if rest:
-            optimistically_unchoked = random.choice(rest)
+            unchoke_set.add(random.choice(rest))
 
         for w in self.workers:
             if not w.is_alive():
                 continue
 
-            should_unchoke = (w in top_uploaders) or (w == optimistically_unchoked)
+            should_unchoke = w in unchoke_set
 
             if should_unchoke and w.am_choking:
                 self.logger.info("Unchoking peer %s", w.peer_ip)
