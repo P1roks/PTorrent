@@ -66,8 +66,10 @@ class Worker:
         return self.__is_alive
 
     async def run(self) -> None:
+        keep_alive_task = None
         try:
             await self.__perform_handshake()
+            keep_alive_task = asyncio.create_task(self.__keep_alive_loop())
             await self.__message_loop()
         except (TimeoutError, asyncio.IncompleteReadError, ConnectionResetError) as e:
             self.logger.warning("Connection lost: %s", e)
@@ -80,6 +82,8 @@ class Worker:
                 exc_info=True,
             )
         finally:
+            if keep_alive_task:
+                keep_alive_task.cancel()
             self.close()
 
     async def __perform_handshake(self) -> None:
@@ -209,6 +213,7 @@ class Worker:
                 len(payload),
                 self.peer_bitfield_len,
             )
+            self.close()
             return
         self.peer_bitfield = bytearray(payload)
         if not self.am_interested and self.__has_needed_pieces():
@@ -384,7 +389,10 @@ class Worker:
     async def __finalize_piece(self, index: int) -> None:
         self.logger.info("Piece %d fully downloaded, verifying hash", index)
 
-        piece_hash = hashlib.sha1(self.piece_buffer).digest()
+        loop = asyncio.get_running_loop()
+        piece_hash = await loop.run_in_executor(
+            None, lambda: hashlib.sha1(self.piece_buffer).digest()
+        )
 
         if piece_hash == self.pieces_info.pieces[index].hash:
             self.logger.info("Hash verification successful for piece %d", index)
@@ -411,6 +419,16 @@ class Worker:
         except (ConnectionResetError, BrokenPipeError) as e:
             self.logger.warning("Failed to send message, connection lost: %s", e)
             self.close()
+
+    async def __keep_alive_loop(self) -> None:
+        while self.__is_alive:
+            # standard recommends sending keep-alive every 2 minutes
+            await asyncio.sleep(120) 
+            await self.send_keep_alive()
+
+    async def send_keep_alive(self) -> None:
+        self.logger.debug("Sending 'KEEP ALIVE'")
+        await self.__send_msg(PeerMessage.build({"msg_id": None, "payload": None}))
 
     async def send_interested(self) -> None:
         self.logger.debug("Sending 'INTERESTED'")
