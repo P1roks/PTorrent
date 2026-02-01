@@ -19,6 +19,7 @@ class PeersManager:
         peer_id: str,
         info_hash: bytes,
         on_worker_finished_piece: Callable[[int, bytes], Awaitable[None]],
+        on_worker_failed_piece: Callable[[int], None],
         on_block_requested: Callable[[int, int, int], Awaitable[bytes | None]],
     ) -> None:
         self.pieces = pieces
@@ -32,6 +33,7 @@ class PeersManager:
         self.info_hash = info_hash
 
         self.__on_worker_finished_piece = on_worker_finished_piece
+        self.__on_worker_failed_piece = on_worker_failed_piece
         self.__on_block_requested = on_block_requested
 
     async def start_worker(self, peer_ip: str, port: int) -> None:
@@ -87,12 +89,6 @@ class PeersManager:
             if w.is_alive() and w.current_piece_idx is None and not w.peer_choking:
                 return w
         return None
-
-    def __on_worker_failed_piece(self, index: int) -> None:
-        self.logger.debug("Worker failed piece %d", index)
-        piece = self.pieces.pieces[index]
-        # reset piece
-        piece.blocks_status = [BlockStatus.MISSING] * len(piece.blocks_status)
 
     def __on_worker_closed(self, worker: Worker) -> None:
         self.logger.info("Worker for %s has been closed", worker.peer_ip)
