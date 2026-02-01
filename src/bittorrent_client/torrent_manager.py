@@ -128,33 +128,34 @@ class TorrentManager:
                     await self.stop()
                     continue
 
-                worker = self.peers_manager.get_free_worker()
+                piece_idx = self.__get_rarest_missing_piece()
+                if piece_idx is None:
+                    self.logger.debug("No pieces to download")
+                    await asyncio.sleep(5)
+                    continue
 
-                if worker:
-                    piece_idx = self.__get_rarest_missing_piece(worker)
+                worker = self.peers_manager.find_worker_for_piece(piece_idx)
+                if not worker:
+                    self.logger.debug(
+                        "No free workers have the rarest piece %d", piece_idx
+                    )
+                    await asyncio.sleep(1)
+                    continue
 
-                    if piece_idx is not None:
-                        try:
-                            self.ongoing_pieces.add(piece_idx)
-                            self.logger.debug(
-                                "Assigning Piece %d to %s",
-                                piece_idx,
-                                worker.peer_ip,
-                            )
-                            await worker.assign_piece(piece_idx)
-                        except Exception:
-                            if piece_idx in self.ongoing_pieces:
-                                self.ongoing_pieces.remove(piece_idx)
-                            self.logger.exception(
-                                "Failed to assign piece %d to %s",
-                                piece_idx,
-                                worker.peer_ip,
-                            )
-                    else:
-                        self.logger.debug(
-                            "Worker %s has no pieces we need",
-                            worker.peer_ip,
-                        )
+                try:
+                    self.ongoing_pieces.add(piece_idx)
+                    self.logger.debug(
+                        "Assigning Piece %d to %s", piece_idx, worker.peer_ip
+                    )
+                    await worker.assign_piece(piece_idx)
+                except Exception:
+                    if piece_idx in self.ongoing_pieces:
+                        self.ongoing_pieces.remove(piece_idx)
+                    self.logger.exception(
+                        "Failed to assign piece %d to %s",
+                        piece_idx,
+                        worker.peer_ip,
+                    )
 
                 # prevent busy-looping
                 await asyncio.sleep(0.1)
@@ -162,32 +163,33 @@ class TorrentManager:
                 self.logger.exception("Error in download logic loop")
                 await asyncio.sleep(5)
 
-    # we choose rarest piece to download first
-    def __get_rarest_missing_piece(self, target_worker: Worker) -> int | None:
-        if not target_worker.peer_bitfield:
-            self.logger.debug("Target worker %s has no bitfield", target_worker.peer_ip)
-            return None
-
-        candidates = [
-            idx for idx in self.missing_pieces.difference(self.ongoing_pieces) if target_worker.has_piece(idx)
-        ]
-
-        if not candidates:
-            self.logger.debug(
-                "No candidate pieces found for worker %s",
-                target_worker.peer_ip,
-            )
+    def __get_rarest_missing_piece(self) -> int | None:
+        candidate_pieces = self.missing_pieces.difference(self.ongoing_pieces)
+        if not candidate_pieces:
             return None
 
         frequency = Counter()
+        available_workers = [
+            w
+            for w in self.peers_manager.workers
+            if w.is_alive() and not w.peer_choking and w.peer_bitfield
+        ]
 
-        for w in self.peers_manager.workers:
+        for worker in available_workers:
+            for piece_idx in candidate_pieces:
+                if worker.has_piece(piece_idx):
+                    frequency[piece_idx] += 1
 
-            for idx in candidates:
-                if w.has_piece(idx):
-                    frequency[idx] += 1
+        if not frequency:
+            return None
 
-        return min(candidates, key=lambda c: frequency[c])
+        min_freq = min(frequency.values())
+        rarest_pieces = [p for p, freq in frequency.items() if freq == min_freq]
+
+        # if some pieces have same frequency, the standard bittorrent strategy
+        # is to pick one randomly, to ensure we don't pick same piece as every
+        # other peer
+        return random.choice(rarest_pieces)
 
     def __on_worker_failed_piece(self, index: int) -> None:
         self.logger.debug("Worker failed piece %d", index)

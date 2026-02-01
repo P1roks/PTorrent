@@ -83,12 +83,17 @@ class PeersManager:
                 port,
             )
 
-    def get_free_worker(self) -> Worker | None:
-        # find first free unchoked worker
-        for w in self.workers:
-            if w.is_alive() and w.current_piece_idx is None and not w.peer_choking:
-                return w
+    def find_worker_for_piece(self, piece_idx: int) -> Worker | None:
+        for worker in self.workers:
+            if (
+                worker.is_alive()
+                and worker.current_piece_idx is None
+                and not worker.peer_choking
+                and worker.has_piece(piece_idx)
+            ):
+                return worker
         return None
+
 
     def __on_worker_closed(self, worker: Worker) -> None:
         self.logger.info("Worker for %s has been closed", worker.peer_ip)
@@ -124,7 +129,7 @@ class PeersManager:
         interested_workers.sort(key=lambda w: w.downloaded_bytes, reverse=True)
 
         # reset downloaded_bytes for next measurement
-        for w in interested_workers:
+        for w in self.workers:
             w.downloaded_bytes = 0
 
         # unchoke 4 best peers
