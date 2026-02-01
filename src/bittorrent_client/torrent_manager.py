@@ -6,7 +6,7 @@ from pathlib import Path
 
 from bittorrent_client.io_manager import IOManager
 from bittorrent_client.peers_manager import PeersManager
-from bittorrent_client.pieces_handler import Pieces
+from bittorrent_client.pieces_handler import Pieces, BlockStatus
 from bittorrent_client.torrent import Torrent
 from bittorrent_client.tracker_manager import Event, TrackerManager
 from bittorrent_client.worker import Worker
@@ -43,6 +43,7 @@ class TorrentManager:
             self.peer_id,
             self.info_hash,
             self.__on_worker_finished_piece,
+            self.__on_worker_failed_piece,
             self.io_manager.fetch_block,
         )
 
@@ -52,6 +53,7 @@ class TorrentManager:
         self.downloaded_count = 0
         self.uploaded_bytes = 0
         self.missing_pieces = set(range(self.total_pieces))
+        self.ongoing_pieces = set()
         self.tracker_first_request = True
 
     async def start(self) -> None:
@@ -133,6 +135,7 @@ class TorrentManager:
 
                     if piece_idx is not None:
                         try:
+                            self.ongoing_pieces.add(piece_idx)
                             self.logger.debug(
                                 "Assigning Piece %d to %s",
                                 piece_idx,
@@ -140,6 +143,8 @@ class TorrentManager:
                             )
                             await worker.assign_piece(piece_idx)
                         except Exception:
+                            if piece_idx in self.ongoing_pieces:
+                                self.ongoing_pieces.remove(piece_idx)
                             self.logger.exception(
                                 "Failed to assign piece %d to %s",
                                 piece_idx,
@@ -164,7 +169,7 @@ class TorrentManager:
             return None
 
         candidates = [
-            idx for idx in self.missing_pieces if target_worker.has_piece(idx)
+            idx for idx in self.missing_pieces.difference(self.ongoing_pieces) if target_worker.has_piece(idx)
         ]
 
         if not candidates:
@@ -177,8 +182,6 @@ class TorrentManager:
         frequency = Counter()
 
         for w in self.peers_manager.workers:
-            if not w.is_alive() or not w.peer_bitfield:
-                continue
 
             for idx in candidates:
                 if w.has_piece(idx):
@@ -186,9 +189,22 @@ class TorrentManager:
 
         return min(candidates, key=lambda c: frequency[c])
 
+    def __on_worker_failed_piece(self, index: int) -> None:
+        self.logger.debug("Worker failed piece %d", index)
+        
+        if index in self.ongoing_pieces:
+            self.ongoing_pieces.remove(index)
+
+        piece = self.pieces_info.pieces[index]
+        # reset piece
+        piece.blocks_status = [BlockStatus.MISSING] * len(piece.blocks_status)
+
     async def __on_worker_finished_piece(self, index: int, data: bytes) -> None:
         self.logger.debug("Worker finished piece %d", index)
         await self.io_manager.write_piece(index, data)
+
+        if index in self.ongoing_pieces:
+            self.ongoing_pieces.remove(index)
 
         if index in self.missing_pieces:
             self.logger.info("Piece %d downloaded and verified successfully", index)
