@@ -54,7 +54,7 @@ class Worker:
 
         self.pending_requests: set[int] = set()
         self.outgoing_requests: dict[tuple[int, int, int], asyncio.Task[None]] = {}
-        self.max_pipeline_size = 5
+        self.max_pipeline_size = 10
 
         self.downloaded_bytes = 0
         self.last_keep_alive = asyncio.get_event_loop().time()
@@ -348,9 +348,9 @@ class Worker:
 
         if index != self.current_piece_idx:
             self.logger.warning(
-                "Received block for piece %d, but currently handling %d",
+                "Received block for piece %d, but currently handling %s",
                 index,
-                self.current_piece_idx,
+                "no piece" if self.current_piece_idx is None else str(self.current_piece_idx),
             )
             return
 

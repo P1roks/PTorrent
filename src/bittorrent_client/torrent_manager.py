@@ -164,8 +164,6 @@ class TorrentManager:
                         worker.peer_ip,
                     )
 
-                # prevent busy-looping
-                await asyncio.sleep(0.1)
             except Exception:
                 self.logger.exception("Error in download logic loop")
                 await asyncio.sleep(5)
