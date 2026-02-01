@@ -1,4 +1,7 @@
+import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 from bittorrent_client.pieces_handler import BlockStatus, Pieces
@@ -12,15 +15,22 @@ class IOManager:
         pieces_info: Pieces,
         file_structure: SingleFileMode | MultiFileMode,
     ) -> None:
+        self.executor = ThreadPoolExecutor(max_workers=6)
         self.download_path = download_path
         self.pieces_info = pieces_info
         self.file_structure = file_structure
         self.logger = logging.getLogger(__name__)
 
+        # stores item of format: ((piece_idx, begin, length), bytes)
+        self.cached_reads: list[tuple[tuple[int, int, int], bytes]] = []
+        # only cache 5 last reads
+        self.max_cached_reads = 5
+
     def initialize_files(self) -> None:
         match self.file_structure:
             case SingleFileMode(filename=filename, length=length):
                 file_path = self.download_path / filename
+                file_path.parent.mkdir(parents=True, exist_ok=True)
                 with file_path.open("wb") as out_file:
                     if length > 0:
                         out_file.seek(length - 1)
@@ -42,7 +52,14 @@ class IOManager:
                             out_file.seek(file.length - 1)
                             out_file.write(b"\0")
 
-    def write_piece(self, index: int, data: bytes) -> None:
+    async def write_piece(self, index: int, data: bytes) -> None:
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            self.executor,
+            partial(self.__write_piece_blocking, index, data),
+        )
+
+    def __write_piece_blocking(self, index: int, data: bytes) -> None:
         standard_piece_length = self.pieces_info.pieces[0].length
         piece_begin = index * standard_piece_length
         piece_end = piece_begin + self.pieces_info.pieces[index].length
@@ -89,15 +106,58 @@ class IOManager:
 
         self.logger.info("Piece %d saved !!!", index)
 
-    def fetch_block(self, index: int, begin: int, length: int) -> bytes | None:
-        # if this has happened then something has gone horribly wrong probably
-        # verify later if this is even useful
+    async def fetch_block(self, index: int, begin: int, length: int) -> bytes | None:
+        # if this has happened then something has gone horribly wrong
         if any(
             block != BlockStatus.DOWNLOADED
             for block in self.pieces_info.pieces[index].blocks_status
         ):
             return None
 
+        # requested block was too long
+        if begin + length > self.pieces_info.pieces[index].length:
+            return None
+
+        for (
+            cached_index,
+            cached_begin,
+            cached_length,
+        ), cached_bytes in self.cached_reads:
+            cached_end = cached_begin + cached_length
+            req_end = begin + length
+            if (
+                index == cached_index
+                and cached_begin <= begin
+                and cached_end >= req_end
+            ):
+                offset = begin - cached_begin
+                return cached_bytes[offset : offset + length]
+
+        # fetching 64 KB around the desired block is beneficial
+        # since requests for subsequents blocks are very likely to happen
+        piece_len = self.pieces_info.pieces[index].length
+        read_window = 64 * 1024
+
+        fetched_begin = max(0, begin - read_window)
+        fetched_end = min(piece_len, begin + length + read_window)
+        fetched_length = fetched_end - fetched_begin
+
+        loop = asyncio.get_running_loop()
+        fetched_bytes = await loop.run_in_executor(
+            self.executor,
+            partial(self.__fetch_block_blocking, index, fetched_begin, fetched_length),
+        )
+        self.cached_reads.append(
+            ((index, fetched_begin, fetched_length), fetched_bytes),
+        )
+
+        if len(self.cached_reads) > self.max_cached_reads:
+            self.cached_reads.pop(0)
+
+        offset = begin - fetched_begin
+        return fetched_bytes[offset : offset + length]
+
+    def __fetch_block_blocking(self, index: int, begin: int, length: int) -> bytes:
         standard_piece_length = self.pieces_info.pieces[0].length
         # only the last piece can be shorter
         block_begin = standard_piece_length * index + begin

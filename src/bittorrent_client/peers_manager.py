@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import random
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from bittorrent_client.pieces_handler import BlockStatus, Pieces
 from bittorrent_client.worker import Worker
@@ -18,8 +18,8 @@ class PeersManager:
         pieces: Pieces,
         peer_id: str,
         info_hash: bytes,
-        on_worker_finished_piece: Callable[[int, bytes], None],
-        on_block_requested: Callable[[int, int, int], bytes | None],
+        on_worker_finished_piece: Callable[[int, bytes], Awaitable[None]],
+        on_block_requested: Callable[[int, int, int], Awaitable[bytes | None]],
     ) -> None:
         self.pieces = pieces
         self.workers: list[Worker] = []

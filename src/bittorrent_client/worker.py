@@ -2,7 +2,8 @@ import asyncio
 import hashlib
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from functools import partial
 
 from construct import ConstructError, Container
 
@@ -23,10 +24,10 @@ class Worker:
         pieces_info: Pieces,
         peer_id: str,
         info_hash: bytes,
-        on_piece_complete: Callable[[int, bytes], None],
+        on_piece_complete: Callable[[int, bytes], Awaitable[None]],
         on_piece_failed: Callable[[int], None],
         on_worker_closed: Callable[["Worker"], None],
-        on_block_requested: Callable[[int, int, int], bytes | None],
+        on_block_requested: Callable[[int, int, int], Awaitable[bytes | None]],
     ) -> None:
         self.reader = reader
         self.writer = writer
@@ -52,6 +53,7 @@ class Worker:
         self.piece_buffer: bytearray = bytearray()
 
         self.pending_requests: set[int] = set()
+        self.outgoing_requests: dict[tuple[int, int, int], asyncio.Task[None]] = {}
         self.max_pipeline_size = 5
 
         self.downloaded_bytes = 0
@@ -203,8 +205,9 @@ class Worker:
     async def __on_bitfield(self, payload: bytes) -> None:
         if len(payload) != self.peer_bitfield_len:
             self.logger.error(
-                    "Received bitfield of length %d, expected length: %d",
-                    len(payload), self.peer_bitfield_len,
+                "Received bitfield of length %d, expected length: %d",
+                len(payload),
+                self.peer_bitfield_len,
             )
             return
         self.peer_bitfield = bytearray(payload)
@@ -217,21 +220,45 @@ class Worker:
         if self.am_choking or not self.peer_interested:
             return
 
-        index, begin, length = payload["index"], payload["begin"], payload["length"]
         # do not send blocks bigger than 64KB
-        if length > 64 * 1024:
+        if payload.length > 64 * 1024:
             return
-        block = self.on_block_requested(index, begin, length)
+        block = await self.on_block_requested(
+            payload.index, payload.begin, payload.length,
+        )
         if block is None:
             self.logger.warning("Piece containing block missing!")
             return
-        await self.send_piece(index, begin, block)
+
+        task = asyncio.create_task(self.send_piece(payload.index, payload.begin, block))
+
+        request_key = (payload.index, payload.begin, payload.length)
+        self.outgoing_requests[request_key] = task
+        task.add_done_callback(partial(self.__on_request_complete, request_key))
+
+    def __on_request_complete(
+        self,
+        key: tuple[int, int, int],
+        task: asyncio.Task,
+    ) -> None:
+        self.outgoing_requests.pop(key, None)
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            self.logger.debug("Request %s cancelled", key)
+        except Exception:
+            self.logger.exception("Error sending piece %s", key)
 
     async def __on_piece(self, piece_info: Container) -> None:
         await self.__handle_piece_payload(piece_info)
 
-    async def __on_cancel(self, _: Container) -> None:
+    async def __on_cancel(self, payload: Container) -> None:
         self.logger.debug("Received cancel from peer")
+        request_key = (payload.index, payload.begin, payload.length)
+        task = self.outgoing_requests.get(request_key)
+        if task:
+            self.logger.debug("Cancelling request for %s", request_key)
+            task.cancel()
 
     def __get_bit_mask(self, piece_idx: int) -> tuple[int, int]:
         byte_idx = piece_idx // 8
@@ -361,7 +388,7 @@ class Worker:
 
         if piece_hash == self.pieces_info.pieces[index].hash:
             self.logger.info("Hash verification successful for piece %d", index)
-            self.on_piece_complete(index, bytes(self.piece_buffer))
+            await self.on_piece_complete(index, bytes(self.piece_buffer))
         else:
             self.logger.warning("Hash verification FAILED for piece %d", index)
             self.on_piece_failed(index)
