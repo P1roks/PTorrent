@@ -33,7 +33,9 @@ class TorrentManager:
         self.total_pieces = len(self.pieces_info.pieces)
 
         self.io_manager = IOManager(
-            download_path, self.pieces_info, self.torrent.info.file
+            download_path,
+            self.pieces_info,
+            self.torrent.info.file,
         )
         self.tracker_manager = TrackerManager(self.torrent, self.peer_id)
         self.peers_manager = PeersManager(
@@ -184,9 +186,9 @@ class TorrentManager:
 
         return min(candidates, key=lambda c: frequency[c])
 
-    def __on_worker_finished_piece(self, index: int, data: bytes) -> None:
+    async def __on_worker_finished_piece(self, index: int, data: bytes) -> None:
         self.logger.debug("Worker finished piece %d", index)
-        self.io_manager.write_piece(index, data)
+        await self.io_manager.write_piece(index, data)
 
         if index in self.missing_pieces:
             self.logger.info("Piece %d downloaded and verified successfully", index)

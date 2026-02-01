@@ -82,7 +82,8 @@ class Info:
 
         if "files" in parsable:
             file_mode = MultiFileMode.from_bencode(
-                dir_name=parsable["name"], files=parsable["files"]
+                dir_name=parsable["name"],
+                files=parsable["files"],
             )
             length = sum(file.length for file in file_mode.files)
         elif "length" in parsable:
