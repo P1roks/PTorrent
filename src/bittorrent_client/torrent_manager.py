@@ -111,12 +111,19 @@ class TorrentManager:
                 self.tracker_first_request = False
 
             self.logger.info("Received %d peers from tracker", len(peers_list))
+
+            counter = 0
             for peer_ip, peer_port in peers_list:
+                if counter >= self.peers_manager.peer_limit:
+                    break
+
                 task = asyncio.create_task(
                     self.peers_manager.start_worker(peer_ip, peer_port),
                 )
                 self.peer_tasks.add(task)
                 task.add_done_callback(self.peer_tasks.discard)
+                
+                counter += 1
         except Exception:
             self.logger.exception("Error in tracker announce request")
 
