@@ -176,7 +176,7 @@ class IOManager:
 
                 file_start = 0
 
-                piece = b""
+                block = b""
                 for file in files:
                     if file_start >= block_end:
                         break
@@ -193,8 +193,8 @@ class IOManager:
                         file_path = base_path / file.path
                         with file_path.open("rb") as in_file:
                             in_file.seek(file_seek_pos)
-                            piece += in_file.read(data_length)
+                            block += in_file.read(data_length)
 
                     file_start += file.length
 
-                return piece
+                return block
