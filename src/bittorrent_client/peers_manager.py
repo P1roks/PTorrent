@@ -25,7 +25,7 @@ class PeersManager:
         self.pieces = pieces
         self.workers: list[Worker] = []
         self.workers_tasks: set[asyncio.Task[None]] = set()
-        self.peer_limit = 50
+        self.peer_limit = 100
         self.__is_running = True
         self.logger = logging.getLogger("PeersManager")
 
