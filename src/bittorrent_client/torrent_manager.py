@@ -54,7 +54,6 @@ class TorrentManager:
         self.uploaded_bytes = 0
         self.missing_pieces = set(range(self.total_pieces))
         self.ongoing_pieces = set()
-        self.tracker_first_request = True
 
     async def start(self) -> None:
         self.is_running = True
@@ -81,8 +80,6 @@ class TorrentManager:
         self.logger.info("Stopping TorrentManager")
         await self.peers_manager.stop_all()
 
-    # TODO: send requests periodically, at specific interval returned by tracker
-    # (requires modifying TrackerManager)
     async def __tracker_request(self) -> None:
         try:
             self.logger.info("Requesting peers from tracker")
@@ -91,7 +88,7 @@ class TorrentManager:
             left = len(self.missing_pieces) * self.torrent.info.piece_length
             uploaded = self.uploaded_bytes
 
-            event = Event.STARTED if self.tracker_first_request else Event.NONE
+            event = Event.STARTED
             self.logger.debug(
                 "Tracker request params: downloaded=%d, left=%d, uploaded=%d, event=%s",
                 downloaded,
@@ -106,9 +103,6 @@ class TorrentManager:
                 uploaded,
                 event,
             )
-
-            if self.tracker_first_request:
-                self.tracker_first_request = False
 
             self.logger.info("Received %d peers from tracker", len(peers_list))
 
