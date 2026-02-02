@@ -3,8 +3,10 @@ import random
 import ssl
 import urllib.parse
 from enum import Enum
+from typing import Callable
+import logging
 
-from construct import ConstructError
+from construct import ConstructError, Container
 
 from bencoding import bdecode
 from bittorrent_client.structs import (
@@ -15,6 +17,11 @@ from bittorrent_client.structs import (
     UDPConnectResp,
 )
 from bittorrent_client.torrent import Torrent
+
+class UDPTrackerParameters:
+    UDP_CONNECTION_ID = 0x41727101980
+    UDP_TIMEOUT = 3
+    UDP_CONN_RETRIES = 4
 
 
 class UDPTrackerProtocol(asyncio.DatagramProtocol):
@@ -51,6 +58,7 @@ class Event(Enum):
 
 class TrackerManager:
     def __init__(self, torrent: Torrent, peer_id: str) -> None:
+        self.logger = logging.getLogger(__name__)
         self.torrent = torrent
         self.peer_id = peer_id
         self.left = torrent.info.length
@@ -69,15 +77,14 @@ class TrackerManager:
 
         return [u for u in urls if u.startswith(("http", "udp"))]
 
-    @staticmethod
-    def __parse_compact_peers(peers_blob: bytes) -> list[tuple[str, int]]:
+    def __parse_compact_peers(self, peers_blob: bytes) -> list[tuple[str, int]]:
         try:
             parsed_data = PeersList.parse(peers_blob)
             if parsed_data is not None:
                 return [(p.ip, p.port) for p in parsed_data]
             return []
         except ConstructError as e:
-            print(f"Construct parsing error: {e}")
+            self.logger.error("Construct parsing error: %s", e)
             return []
 
     # Some functions are better as unbroken monoliths
@@ -89,7 +96,7 @@ class TrackerManager:
         uploaded: int,
         event: Event,
     ) -> list[tuple[str, int]]:
-        print(f"Querying: {tracker_url}")
+        self.logger.info("Querying: %s", tracker_url)
         try:
             parsed = urllib.parse.urlparse(tracker_url)
             scheme = parsed.scheme.lower()
@@ -120,17 +127,17 @@ class TrackerManager:
                     timeout=5.0,
                 )
             except TimeoutError:
-                print(f"WARN: Open connection to '{tracker_url}' has timed out")
+                self.logger.warning("Open connection to '%s' has timed out", tracker_url)
                 return []
             except (OSError, ssl.SSLError) as e:
-                print(f"WARN: Open connection to '{tracker_url}' error: {e}")
+                self.logger.warning("Open connection to '%s' error: %s", tracker_url, e)
                 return []
 
             request = (
                 f"GET {full_path} HTTP/1.1\r\n"
                 f"Host: {host}\r\n"
                 f"Connection: close\r\n"
-                f"User-Agent: MyBittorrentClient/1.0\r\n"
+                f"User-Agent: PTorrent/1.0\r\n"
                 f"\r\n"
             )
 
@@ -145,17 +152,17 @@ class TrackerManager:
                         break
                     data += chunk
                 except TimeoutError:
-                    print(f"WARN: Read request from '{tracker_url}' has timed out")
+                    self.logger.warning("Read request from '%s' has timed out", tracker_url)
                     break
                 except (ConnectionResetError, ConnectionAbortedError, OSError) as e:
-                    print(f"WARN: Read request from '{tracker_url}' error: {e}")
+                    self.logger.warning("Read request from '%s' error: %s", tracker_url, e)
                     break
 
             writer.close()
             await writer.wait_closed()
 
             if b"\r\n\r\n" not in data:
-                print(f"WARN: Incomplete HTTP response from tracker '{tracker_url}'")
+                self.logger.warning("Incomplete HTTP response from tracker '%s'", tracker_url)
                 return []
 
             header_end = data.index(b"\r\n\r\n") + 4
@@ -164,14 +171,15 @@ class TrackerManager:
             try:
                 response_dict = bdecode(body)
             except ValueError as e:
-                print(
-                    "WARN: Bencode decoding response from",
-                    f"tracker '{tracker_url}' failed: {e}",
+                self.logger.warning(
+                    "Bencode decoding response from tracker '%s' failed: %s",
+                    tracker_url,
+                    e,
                 )
                 return []
 
             if not isinstance(response_dict, dict):
-                print("WARN: Bencode response from tracker is not dictionary")
+                self.logger.warning("Bencode response from tracker is not dictionary")
                 return []
 
             if b"failure reason" in response_dict:
@@ -180,7 +188,7 @@ class TrackerManager:
                     reason = raw_reason.decode(errors="replace")
                 else:
                     reason = ""
-                print(f"WARN: Tracker error ({tracker_url}): {reason}")
+                self.logger.warning("Tracker error (%s): %s", tracker_url, reason)
                 return []
 
             if b"peers" in response_dict:
@@ -188,14 +196,14 @@ class TrackerManager:
                 if isinstance(raw_peers, bytes):
                     return self.__parse_compact_peers(raw_peers)
 
-            print(
-                f"WARN: Tracker response from '{tracker_url}'",
-                "has no peers or failure reason",
+            self.logger.warning(
+                "Tracker response from '%s' has no peers or failure reason",
+                tracker_url,
             )
             return []
         # last resort check, application can't crash
         except Exception as e:  # noqa: BLE001
-            print(f"WARN: Unexpected error for tracker '{tracker_url}': {e}")
+            self.logger.exception("Unexpected error for tracker '%s': %s", tracker_url, e)
             return []
 
     # Some functions are better as unbroken monoliths
@@ -207,7 +215,7 @@ class TrackerManager:
         uploaded: int,
         event: Event,
     ) -> list[tuple[str, int]]:
-        print(f"Querying: {url}")
+        self.logger.info("Querying: %s", url)
         transport = None
 
         try:
@@ -225,80 +233,91 @@ class TrackerManager:
                     timeout=5.0,
                 )
             except TimeoutError:
-                print(f"WARN: UDP connection timeout for tracker '{url}'")
+                self.logger.warning("UDP connection timeout for tracker '%s'", url)
                 return []
             except (ConnectionRefusedError, OSError) as e:
-                print(f"WARN: UDP connection error for tracker '{url}': {e}")
+                self.logger.warning("UDP connection error for tracker '%s': %s", url, e)
                 return []
 
-            try:
-                tx_id = random.getrandbits(32)
-                # TODO: retry request if not successful
-                transport.sendto(
-                    UDPConnectReq.build(
-                        {"conn_id": 0x41727101980, "action": 0, "tx_id": tx_id},
-                    ),
-                )
-                resp = UDPConnectResp.parse(
-                    await asyncio.wait_for(protocol.packets.get(), timeout=5.0),
-                )
-                if resp is None:
-                    return []
+            tx_id = random.getrandbits(32)
 
-                if resp.tx_id != tx_id:
-                    print(
-                        f"WARN: UDP connect error for tracker '{url}':",
-                        "transaction ID mismatch",
-                    )
-                    return []
-            except TimeoutError:
-                print(f"WARN: UDP connect timeout for tracker '{url}'")
+            conn_req = UDPConnectReq.build(
+                {"conn_id": UDPTrackerParameters.UDP_CONNECTION_ID, "action": 0, "tx_id": tx_id}
+            )
+            resp = await self.__retry_udp_request(
+                url, transport, protocol, conn_req, UDPConnectResp.parse
+            )
+
+            if resp is None:
                 return []
-            except ConstructError as e:
-                print(f"WARN: UDP connect parse error for tracker '{url}': {e}")
+            if resp.tx_id != tx_id:
+                self.logger.warning(
+                    "UDP connect error for tracker '%s': transaction ID mismatch",
+                    url,
+                )
                 return []
 
-            try:
-                # TODO: retry request if not successful
-                transport.sendto(
-                    UDPAnnounceReq.build(
-                        {
-                            "conn_id": resp.conn_id,
-                            "action": 1,
-                            "tx_id": tx_id,
-                            "info_hash": self.torrent.info_hash,
-                            "peer_id": self.peer_id.encode(),
-                            "downloaded": downloaded,
-                            "left": left,
-                            "uploaded": uploaded,
-                            "event": event.value,
-                            "ip": 0,
-                            "key": random.getrandbits(32),
-                            "num_want": -1,
-                            "port": 6881,
-                        },
-                    ),
-                )
-                ann_resp = UDPAnnounceResp.parse(
-                    await asyncio.wait_for(protocol.packets.get(), timeout=5.0),
-                )
-                if ann_resp is None:
-                    return []
+            ann_req = UDPAnnounceReq.build(
+                {
+                    "conn_id": resp.conn_id,
+                    "action": 1,
+                    "tx_id": tx_id,
+                    "info_hash": self.torrent.info_hash,
+                    "peer_id": self.peer_id.encode(),
+                    "downloaded": downloaded,
+                    "left": left,
+                    "uploaded": uploaded,
+                    "event": event.value,
+                    "ip": 0,
+                    "key": random.getrandbits(32),
+                    "num_want": -1,
+                    "port": 6881,
+                },
+            )
+            ann_resp = await self.__retry_udp_request(
+                url, transport, protocol, ann_req, UDPAnnounceResp.parse
+            )
 
-                return [(p.ip, p.port) for p in ann_resp.peers]
-            except TimeoutError:
-                print(f"WARN: UDP announce timeout for tracker '{url}'")
+            if ann_resp is None:
                 return []
-            except ConstructError as e:
-                print(f"WARN: UDP announce parse error for tracker '{url}': {e}")
+            if ann_resp.tx_id != tx_id:
+                self.logger.warning(
+                    "UDP announce error for tracker '%s': transaction ID mismatch",
+                    url,
+                )
                 return []
+
+            return [(p.ip, p.port) for p in ann_resp.peers]
         # last resort check, application can't crash
         except Exception as e:  # noqa: BLE001
-            print(f"WARN: Unexpected error for tracker '{url}': {e}")
+            self.logger.exception("Unexpected error for tracker '%s': %s", url, e)
             return []
         finally:
             if transport is not None:
                 transport.close()
+
+    async def __retry_udp_request(
+        self,
+        url: str,
+        transport: asyncio.DatagramTransport,
+        protocol: UDPTrackerProtocol,
+        req: bytes,
+        resp_parser: Callable,
+    ) -> Container | None:
+        for _ in range(UDPTrackerParameters.UDP_CONN_RETRIES):
+            try:
+                transport.sendto(req)
+                return resp_parser(
+                    await asyncio.wait_for(protocol.packets.get(), timeout=UDPTrackerParameters.UDP_TIMEOUT)
+                )
+            except TimeoutError:
+                self.logger.warning("UDP request to '%s' timed out, retrying", url)
+                continue
+            except ConstructError as e:
+                self.logger.warning("UDP response parse error for tracker '%s': %s", url, e)
+                return None
+        self.logger.warning("UDP request to '%s' failed after multiple retries", url)
+        return None
 
     async def __request_single_tracker(
         self,
