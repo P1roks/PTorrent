@@ -23,7 +23,7 @@ class PeersManager:
         self.workers: list[Worker] = []
         self.workers_tasks: set[asyncio.Task[None]] = set()
         self.peer_limit = 20
-        self.__is_running = True
+        self._is_running = True
         self.logger = logging.getLogger("PeersManager")
 
         self.candidate_peers: asyncio.Queue[tuple[str, int]] = asyncio.Queue()
@@ -32,25 +32,25 @@ class PeersManager:
         self.peer_id = peer_id
         self.info_hash = info_hash
 
-        self.__set_total_and_connected_peer_count = set_total_and_connected_peer_count
-        self.__on_worker_finished_piece = on_worker_finished_piece
-        self.__on_worker_failed_piece = on_worker_failed_piece
-        self.__on_block_requested = on_block_requested
+        self._set_total_and_connected_peer_count = set_total_and_connected_peer_count
+        self._on_worker_finished_piece = on_worker_finished_piece
+        self._on_worker_failed_piece = on_worker_failed_piece
+        self._on_block_requested = on_block_requested
 
     def start_connecting_to_peers(self, peers: list[tuple[str, int]]) -> None:
         for peer in peers:
             self.candidate_peers.put_nowait(peer)
 
-        task = asyncio.create_task(self.__fill_free_slots())
+        task = asyncio.create_task(self._fill_free_slots())
         self.workers_tasks.add(task)
         task.add_done_callback(self.workers_tasks.discard)
 
-    async def __fill_free_slots(self) -> None:
+    async def _fill_free_slots(self) -> None:
         active_count = len(self.workers)
         pending_count = len(self.pending_peers)
         slots_needed = self.peer_limit - (active_count + pending_count)
 
-        self.__set_total_and_connected_peer_count(
+        self._set_total_and_connected_peer_count(
             active_count + pending_count,
             active_count,
         )
@@ -79,11 +79,11 @@ class PeersManager:
 
             self.pending_peers.add(peer)
 
-            task = asyncio.create_task(self.__connect_worker_wrapper(peer))
+            task = asyncio.create_task(self._connect_worker_wrapper(peer))
             self.workers_tasks.add(task)
             task.add_done_callback(self.workers_tasks.discard)
 
-    async def __connect_worker_wrapper(self, peer: tuple[str, int]) -> None:
+    async def _connect_worker_wrapper(self, peer: tuple[str, int]) -> None:
         peer_ip, peer_port = peer
         try:
             connected = await self.start_worker(peer_ip, peer_port)
@@ -110,10 +110,10 @@ class PeersManager:
                 self.pieces,
                 self.peer_id,
                 self.info_hash,
-                on_piece_complete=self.__on_worker_finished_piece,
-                on_piece_failed=self.__on_worker_failed_piece,
-                on_worker_closed=self.__on_worker_closed,
-                on_block_requested=self.__on_block_requested,
+                on_piece_complete=self._on_worker_finished_piece,
+                on_piece_failed=self._on_worker_failed_piece,
+                on_worker_closed=self._on_worker_closed,
+                on_block_requested=self._on_block_requested,
             )
 
             self.workers.append(worker)
@@ -177,7 +177,7 @@ class PeersManager:
         # other peer
         return random.choice(rarest_pieces)
 
-    def __on_worker_closed(self, worker: Worker) -> None:
+    def _on_worker_closed(self, worker: Worker) -> None:
         self.logger.info("Worker for %s has been closed", worker.peer_ip)
         if worker in self.workers:
             self.workers.remove(worker)
@@ -186,19 +186,19 @@ class PeersManager:
 
     async def manage_connections_loop(self) -> None:
         self.logger.info("Starting global peers manager loop")
-        while self.__is_running:
-            await self.__fill_free_slots()
+        while self._is_running:
+            await self._fill_free_slots()
             # wait 10 seconds to avoid choking/unchoking too often
             await asyncio.sleep(10)
-            if not self.__is_running:
+            if not self._is_running:
                 break
 
             try:
-                self.__run_choking_algorithm()
+                self._run_choking_algorithm()
             except Exception:
                 self.logger.exception("Error in peers manager loop")
 
-    def __run_choking_algorithm(self) -> None:
+    def _run_choking_algorithm(self) -> None:
         if not self.workers:
             return
 
@@ -257,7 +257,7 @@ class PeersManager:
 
     async def stop_all(self) -> None:
         self.logger.info("Stopping all workers")
-        self.__is_running = False
+        self._is_running = False
         for worker in list(self.workers):
             worker.close()
         # wait for workers to close with timeout
