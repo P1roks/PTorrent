@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import random
-from collections import Counter
 from pathlib import Path
 
 from bittorrent_client.io_manager import IOManager
@@ -9,7 +8,6 @@ from bittorrent_client.peers_manager import PeersManager
 from bittorrent_client.pieces_handler import Pieces, BlockStatus
 from bittorrent_client.torrent import Torrent
 from bittorrent_client.tracker_manager import Event, TrackerManager
-from bittorrent_client.worker import Worker
 
 logging.basicConfig(
     level=logging.DEBUG,
@@ -47,8 +45,6 @@ class TorrentManager:
             self.io_manager.fetch_block,
         )
 
-        self.peer_tasks: set[asyncio.Task[None]] = set()
-
         self.is_running = False
         self.downloaded_count = 0
         self.uploaded_bytes = 0
@@ -69,7 +65,7 @@ class TorrentManager:
             # run functions concurrently
             await asyncio.gather(
                 self.__download_logic_loop(),
-                self.peers_manager.choke_unchoke_loop(),
+                self.peers_manager.manage_connections_loop(),
             )
         except Exception as e:
             self.logger.critical("Unexpected error in main loop: %s", e, exc_info=True)
@@ -106,18 +102,7 @@ class TorrentManager:
 
             self.logger.info("Received %d peers from tracker", len(peers_list))
 
-            counter = 0
-            for peer_ip, peer_port in peers_list:
-                if counter >= self.peers_manager.peer_limit:
-                    break
-
-                task = asyncio.create_task(
-                    self.peers_manager.start_worker(peer_ip, peer_port),
-                )
-                self.peer_tasks.add(task)
-                task.add_done_callback(self.peer_tasks.discard)
-                
-                counter += 1
+            self.peers_manager.start_connecting_to_peers(peers_list)
         except Exception:
             self.logger.exception("Error in tracker announce request")
 
@@ -129,7 +114,9 @@ class TorrentManager:
                     await self.stop()
                     continue
 
-                piece_idx = self.__get_rarest_missing_piece()
+                piece_idx = self.peers_manager.get_rarest_missing_piece(
+                    self.missing_pieces, self.ongoing_pieces
+                )
                 if piece_idx is None:
                     self.logger.debug("No pieces to download")
                     await asyncio.sleep(5)
@@ -162,34 +149,6 @@ class TorrentManager:
                 self.logger.exception("Error in download logic loop")
                 await asyncio.sleep(5)
 
-    def __get_rarest_missing_piece(self) -> int | None:
-        candidate_pieces = self.missing_pieces.difference(self.ongoing_pieces)
-        if not candidate_pieces:
-            return None
-
-        frequency = Counter()
-        available_workers = [
-            w
-            for w in self.peers_manager.workers
-            if w.is_alive() and not w.peer_choking and w.peer_bitfield
-        ]
-
-        for worker in available_workers:
-            for piece_idx in candidate_pieces:
-                if worker.has_piece(piece_idx):
-                    frequency[piece_idx] += 1
-
-        if not frequency:
-            return None
-
-        min_freq = min(frequency.values())
-        rarest_pieces = [p for p, freq in frequency.items() if freq == min_freq]
-
-        # if some pieces have same frequency, the standard bittorrent strategy
-        # is to pick one randomly, to ensure we don't pick same piece as every
-        # other peer
-        return random.choice(rarest_pieces)
-
     def __on_worker_failed_piece(self, index: int) -> None:
         self.logger.debug("Worker failed piece %d", index)
         
@@ -214,13 +173,9 @@ class TorrentManager:
 
             self.pieces_info.pieces[index].downloaded = True
 
-            self.logger.debug("Sending 'HAVE' to all workers for piece %d", index)
-            for worker in self.peers_manager.workers:
-                if worker.is_alive():
-                    task = asyncio.create_task(worker.send_have(index))
-                    self.peer_tasks.add(task)
-                    task.add_done_callback(self.peer_tasks.discard)
+            self.peers_manager.broadcast_have(index)
 
     @staticmethod
     def __generate_peer_id() -> str:
         return f"-PT0001-{random.randint(100000000000, 999999999999)}"
+
