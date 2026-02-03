@@ -1,16 +1,11 @@
 import asyncio
 import logging
 import random
-from typing import Callable, Awaitable
 from collections import Counter
+from collections.abc import Awaitable, Callable
 
 from bittorrent_client.pieces_handler import Pieces
 from bittorrent_client.worker import Worker
-
-logging.basicConfig(
-    level=logging.DEBUG,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
 
 
 class PeersManager:
@@ -22,6 +17,7 @@ class PeersManager:
         on_worker_finished_piece: Callable[[int, bytes], Awaitable[None]],
         on_worker_failed_piece: Callable[[int], None],
         on_block_requested: Callable[[int, int, int], Awaitable[bytes | None]],
+        set_total_and_connected_peer_count: Callable[[int, int], None]
     ) -> None:
         self.pieces = pieces
         self.workers: list[Worker] = []
@@ -36,29 +32,35 @@ class PeersManager:
         self.peer_id = peer_id
         self.info_hash = info_hash
 
+        self.__set_total_and_connected_peer_count = set_total_and_connected_peer_count
         self.__on_worker_finished_piece = on_worker_finished_piece
         self.__on_worker_failed_piece = on_worker_failed_piece
         self.__on_block_requested = on_block_requested
 
-    def start_connecting_to_peers(self, peers: list[tuple[str, int]]):
+    def start_connecting_to_peers(self, peers: list[tuple[str, int]]) -> None:
         for peer in peers:
             self.candidate_peers.put_nowait(peer)
-        
+
         task = asyncio.create_task(self.__fill_free_slots())
         self.workers_tasks.add(task)
         task.add_done_callback(self.workers_tasks.discard)
 
-    async def __fill_free_slots(self):
+    async def __fill_free_slots(self) -> None:
         active_count = len(self.workers)
         pending_count = len(self.pending_peers)
         slots_needed = self.peer_limit - (active_count + pending_count)
+
+        self.__set_total_and_connected_peer_count(
+            active_count + pending_count,
+            active_count
+        )
 
         if slots_needed <= 0:
             return
 
         self.logger.debug(
-            f"Connected workers={active_count}, Pending={pending_count}, "
-            f"Connecting to {slots_needed} new peers"
+            "Connected workers=%d, Pending=%d Connecting to %d new peers",
+            active_count, pending_count, slots_needed,
         )
 
         for _ in range(slots_needed):
@@ -68,23 +70,24 @@ class PeersManager:
             peer = self.candidate_peers.get_nowait()
             peer_ip, _ = peer
 
-            if (peer in self.pending_peers) or any(w.peer_ip == peer_ip for w in self.workers):
+            if (peer in self.pending_peers) or any(
+                w.peer_ip == peer_ip for w in self.workers
+            ):
                 continue
 
             self.pending_peers.add(peer)
-            
+
             task = asyncio.create_task(self.__connect_worker_wrapper(peer))
             self.workers_tasks.add(task)
             task.add_done_callback(self.workers_tasks.discard)
 
-    async def __connect_worker_wrapper(self, peer: tuple[str, int]):
+    async def __connect_worker_wrapper(self, peer: tuple[str, int]) -> None:
         peer_ip, peer_port = peer
         try:
             connected = await self.start_worker(peer_ip, peer_port)
             if not connected:
                 self.candidate_peers.put_nowait(peer)
-        except Exception:
-            # just to be sure
+        except Exception: # noqa: BLE001 just to be sure
             self.candidate_peers.put_nowait(peer)
         finally:
             self.pending_peers.discard(peer)
@@ -141,7 +144,9 @@ class PeersManager:
         return None
 
     def get_rarest_missing_piece(
-        self, missing_pieces: set[int], ongoing_pieces: set[int]
+        self,
+        missing_pieces: set[int],
+        ongoing_pieces: set[int],
     ) -> int | None:
         candidate_pieces = missing_pieces.difference(ongoing_pieces)
         if not candidate_pieces:
@@ -174,7 +179,7 @@ class PeersManager:
         self.logger.info("Worker for %s has been closed", worker.peer_ip)
         if worker in self.workers:
             self.workers.remove(worker)
-            
+
         self.candidate_peers.put_nowait((worker.peer_ip, worker.port))
 
     async def manage_connections_loop(self) -> None:
@@ -240,7 +245,7 @@ class PeersManager:
                 self.workers_tasks.add(task)
                 task.add_done_callback(self.workers_tasks.discard)
 
-    def broadcast_have(self, piece_idx: int):
+    def broadcast_have(self, piece_idx: int) -> None:
         self.logger.debug("Sending 'HAVE' to all workers for piece %d", piece_idx)
         for worker in self.workers:
             if worker.is_alive():
@@ -256,4 +261,3 @@ class PeersManager:
         # wait for workers to close with timeout
         await asyncio.sleep(2)
         self.logger.info("All workers have been stopped")
-

@@ -14,6 +14,7 @@ from bencoding import decode_file
 from bencoding.typedefs import BencodeDict
 from bittorrent_client.torrent import to_torrent
 from bittorrent_client.torrent_manager import TorrentManager
+from bittorrent_client.torrent_state import TorrentState
 
 
 def handle_file(file: Path) -> BencodeDict:
@@ -60,9 +61,9 @@ def bytes_to_human(value_bytes: float) -> str:
     return f"{value_bytes:.1f}GB"
 
 
-def generate_ui() -> None:
-    # TODO
-    pass
+def generate_ui(state: TorrentState) -> Text:
+    state.update_downloaded_snapshot()
+    return Text(f"total: peers: {state.total_peers}, connected: {state.connected_peers}, size: {bytes_to_human(state.total_size)}, downloaded: {bytes_to_human(state.downloaded_bytes)}, download_speed: {state.download_speed}")
 
 
 async def main() -> None:
@@ -111,11 +112,11 @@ async def main() -> None:
         manager_task = asyncio.create_task(torrent_manager.start())
 
         with Live(
-            Panel(title="TODO", renderable=Text("TODO")),
+            Panel(title="TODO", renderable=generate_ui(torrent_manager.state)),
             refresh_per_second=10,
         ) as live:
             while not manager_task.done():
-                # TODO: introduce UI
+                live.update(generate_ui(torrent_manager.state))
                 await asyncio.sleep(1)
 
             if manager_task.exception():

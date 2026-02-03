@@ -216,7 +216,9 @@ class Worker:
         if payload.length > 64 * 1024:
             return
         block = await self.on_block_requested(
-            payload.index, payload.begin, payload.length,
+            payload.index,
+            payload.begin,
+            payload.length,
         )
         if block is None:
             self.logger.warning("Piece containing block missing!")
@@ -337,7 +339,9 @@ class Worker:
             self.logger.warning(
                 "Received block for piece %d, but currently handling %s",
                 index,
-                "no piece" if self.current_piece_idx is None else str(self.current_piece_idx),
+                "no piece"
+                if self.current_piece_idx is None
+                else str(self.current_piece_idx),
             )
             return
 
@@ -378,7 +382,8 @@ class Worker:
 
         loop = asyncio.get_running_loop()
         piece_hash = await loop.run_in_executor(
-            None, lambda: hashlib.sha1(self.piece_buffer).digest()
+            None,
+            lambda: hashlib.sha1(self.piece_buffer).digest(),
         )
 
         if piece_hash == self.pieces_info.pieces[index].hash:
@@ -410,7 +415,7 @@ class Worker:
     async def __keep_alive_loop(self) -> None:
         while self.__is_alive:
             # standard recommends sending keep-alive every 2 minutes
-            await asyncio.sleep(120) 
+            await asyncio.sleep(120)
             await self.send_keep_alive()
 
     async def send_keep_alive(self) -> None:
