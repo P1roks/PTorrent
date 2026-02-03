@@ -11,11 +11,12 @@ class TorrentStatus(Enum):
 @dataclass
 class DownloadSnapshot:
     downloaded_bytes: int = 0
-    timestamp: float = perf_counter()
+    timestamp: float = field(default_factory=perf_counter)
 
 
 @dataclass
 class TorrentState:
+    name: str = ""
     total_peers: int = 0
     connected_peers: int = 0
     total_size: int = 0
@@ -40,15 +41,12 @@ class TorrentState:
         return bytes_downloaded / time_elapsed if time_elapsed != 0.0 else 0.0
 
     def update_downloaded_snapshot(self) -> None:
-        downloaded_since = (
-            self.downloaded_bytes - self._latest_snapshot.downloaded_bytes
-        )
-        new_latest = DownloadSnapshot(downloaded_bytes=downloaded_since)
+        new_latest = DownloadSnapshot(downloaded_bytes=self.downloaded_bytes)
         self._latest_snapshot, self._previous_snapshot = (
             new_latest,
             self._latest_snapshot,
         )
 
-    def set_total_and_connected_peer_count(self, connected: int, total: int) -> None:
+    def set_total_and_connected_peer_count(self, total: int, connected: int) -> None:
         self.connected_peers = connected
         self.total_peers = total

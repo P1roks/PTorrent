@@ -61,10 +61,10 @@ def bytes_to_human(value_bytes: float) -> str:
     return f"{value_bytes:.1f}GB"
 
 
-def generate_ui(state: TorrentState) -> Text:
+def generate_ui(state: TorrentState) -> Panel:
     state.update_downloaded_snapshot()
-    return Text(f"total: peers: {state.total_peers}, connected: {state.connected_peers}, size: {bytes_to_human(state.total_size)}, downloaded: {bytes_to_human(state.downloaded_bytes)}, download_speed: {state.download_speed}")
-
+    txt = Text(f"total: peers: {state.total_peers}, connected: {state.connected_peers}, size: {bytes_to_human(state.total_size)}, downloaded: {bytes_to_human(state.downloaded_bytes)}, download_speed: {bytes_to_human(state.download_speed)} %: {state.completion_percentage}")
+    return Panel(renderable=txt, title=state.name)
 
 async def main() -> None:
     parser = ArgumentParser(prog="PTorrent")
@@ -105,6 +105,7 @@ async def main() -> None:
         sys.exit(1)
 
     torrent_manager = TorrentManager(torrent, download_path)
+    torrent_manager.state.name = parsed.torrent_file.name
 
     if parsed.verbose:
         await torrent_manager.start()
@@ -112,7 +113,7 @@ async def main() -> None:
         manager_task = asyncio.create_task(torrent_manager.start())
 
         with Live(
-            Panel(title="TODO", renderable=generate_ui(torrent_manager.state)),
+            generate_ui(torrent_manager.state),
             refresh_per_second=10,
         ) as live:
             while not manager_task.done():
