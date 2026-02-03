@@ -21,6 +21,7 @@ class Worker:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         peer_ip: str,
+        port: int,
         pieces_info: Pieces,
         peer_id: str,
         info_hash: bytes,
@@ -32,6 +33,7 @@ class Worker:
         self.reader = reader
         self.writer = writer
         self.peer_ip = peer_ip
+        self.port = port
         self.pieces_info = pieces_info
         self.peer_id = peer_id
         self.info_hash = info_hash
@@ -74,7 +76,7 @@ class Worker:
         except (TimeoutError, asyncio.IncompleteReadError, ConnectionResetError) as e:
             self.logger.warning("Connection lost: %s", e)
         except ConstructError:
-            self.logger.exception("Handshake parsing failed")
+            self.logger.exception("Parsing peer response failed")
         except Exception as e:
             self.logger.critical(
                 "Unexpected error in worker run loop: %s",
@@ -121,40 +123,25 @@ class Worker:
 
     async def __message_loop(self) -> None:
         while self.__is_alive:
-            try:
-                length_bytes = await asyncio.wait_for(
-                    self.reader.readexactly(4),
-                    timeout=130,
-                )
-                length = int.from_bytes(length_bytes, "big")
+            length_bytes = await asyncio.wait_for(
+                self.reader.readexactly(4),
+                timeout=130,
+            )
+            length = int.from_bytes(length_bytes, "big")
 
-                if length == 0:
-                    self.logger.debug("Received keep-alive")
-                    self.last_keep_alive = asyncio.get_event_loop().time()
-                    continue
-
-                data = await self.reader.readexactly(length)
+            if length == 0:
+                self.logger.debug("Received keep-alive")
                 self.last_keep_alive = asyncio.get_event_loop().time()
+                continue
 
-                message = PeerMessageBody.parse(data)
-                if message is None:
-                    continue
+            data = await self.reader.readexactly(length)
+            self.last_keep_alive = asyncio.get_event_loop().time()
 
-                await self.handle_message(message)
-            except TimeoutError:
-                self.logger.warning("Peer timed out (130s), closing connection")
-                break
-            except ConstructError:
-                self.logger.warning("Peer sent invalid message")
-                break
-            except asyncio.IncompleteReadError:
-                self.logger.warning("Incomplete read from peer")
-                break
-            except Exception:
-                self.logger.exception(
-                    "Unexpected error in message loop",
-                )
-                break
+            message = PeerMessageBody.parse(data)
+            if message is None:
+                continue
+
+            await self.handle_message(message)
 
     async def handle_message(self, message: Container) -> None:
         handlers = {
