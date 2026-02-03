@@ -1,7 +1,14 @@
 import asyncio
+import logging
 import sys
 from argparse import ArgumentParser
 from pathlib import Path
+
+from rich.console import Console
+from rich.live import Live
+from rich.logging import RichHandler
+from rich.panel import Panel
+from rich.text import Text
 
 from bencoding import decode_file
 from bencoding.typedefs import BencodeDict
@@ -22,25 +29,99 @@ def handle_file(file: Path) -> BencodeDict:
     return content
 
 
+def setup_logging(verbose: bool, log_file: Path | None) -> None:
+    handlers: list[logging.Handler] = []
+
+    console_handler = RichHandler(
+        markup=True,
+        level=logging.DEBUG if verbose else logging.CRITICAL,
+    )
+    handlers.append(console_handler)
+
+    if log_file:
+        file_handler = logging.FileHandler(log_file)
+        file_handler.setLevel(logging.DEBUG)
+        handlers.append(file_handler)
+
+    logging.basicConfig(
+        level=logging.DEBUG,
+        handlers=handlers,
+        datefmt="[%X]",
+        force=True,
+    )
+
+
+def bytes_to_human(value_bytes: float) -> str:
+    next_unit = 1000.0
+    for unit in ("", "K", "M"):
+        if abs(value_bytes) < next_unit:
+            return f"{value_bytes:3.1f}{unit}B"
+        value_bytes /= next_unit
+    return f"{value_bytes:.1f}GB"
+
+
+def generate_ui() -> None:
+    # TODO
+    pass
+
+
 async def main() -> None:
     parser = ArgumentParser(prog="PTorrent")
     parser.add_argument("torrent_file", type=Path)
-    parser.add_argument("--dir", type=Path, default=Path())
+    parser.add_argument(
+        "-d",
+        "--dir",
+        type=Path,
+        default=Path(),
+        help="Path of the download dir",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable verbose logging",
+    )
+    parser.add_argument(
+        "-l",
+        "--log_file",
+        type=Path,
+        help="Path of a log file",
+    )
     parsed = parser.parse_args()
 
+    console = Console()
+    setup_logging(parsed.verbose, parsed.log_file)
+
     try:
-        torrent = to_torrent(handle_file(parser.parse_args().torrent_file))
+        torrent = to_torrent(handle_file(parsed.torrent_file))
     except (ValueError, TypeError) as err:
-        print(f"ERROR: {err}")
+        console.print(f"ERROR: {err}")
         sys.exit(1)
 
     download_path = parsed.dir
     if not download_path.exists():
-        print("Download path does not exist")
+        console.print("Download path does not exist")
         sys.exit(1)
 
     torrent_manager = TorrentManager(torrent, download_path)
-    await torrent_manager.start()
+
+    if parsed.verbose:
+        await torrent_manager.start()
+    else:
+        manager_task = asyncio.create_task(torrent_manager.start())
+
+        with Live(
+            Panel(title="TODO", renderable=Text("TODO")),
+            refresh_per_second=10,
+        ) as live:
+            while not manager_task.done():
+                # TODO: introduce UI
+                await asyncio.sleep(1)
+
+            if manager_task.exception():
+                console.print(
+                    f"[bold red]Error:[/bold red] {manager_task.exception()}",
+                )
 
 
 def start() -> None:
