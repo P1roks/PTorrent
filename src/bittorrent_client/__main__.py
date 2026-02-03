@@ -4,17 +4,22 @@ import sys
 from argparse import ArgumentParser
 from pathlib import Path
 
-from rich.console import Console
+from rich.align import Align
+from rich.console import Console, Group
 from rich.live import Live
 from rich.logging import RichHandler
+from rich.padding import Padding
 from rich.panel import Panel
+from rich.progress import BarColumn, Progress, TextColumn
+from rich.spinner import Spinner
+from rich.table import Table
 from rich.text import Text
 
 from bencoding import decode_file
 from bencoding.typedefs import BencodeDict
 from bittorrent_client.torrent import to_torrent
 from bittorrent_client.torrent_manager import TorrentManager
-from bittorrent_client.torrent_state import TorrentState
+from bittorrent_client.torrent_state import TorrentState, TorrentStatus
 
 
 def handle_file(file: Path) -> BencodeDict:
@@ -63,8 +68,61 @@ def bytes_to_human(value_bytes: float) -> str:
 
 def generate_ui(state: TorrentState) -> Panel:
     state.update_downloaded_snapshot()
-    txt = Text(f"total: peers: {state.total_peers}, connected: {state.connected_peers}, size: {bytes_to_human(state.total_size)}, downloaded: {bytes_to_human(state.downloaded_bytes)}, download_speed: {bytes_to_human(state.download_speed)} %: {state.completion_percentage}")
-    return Panel(renderable=txt, title=state.name)
+
+    if state.status == TorrentStatus.INITALIZING:
+        spinner = Spinner("dots", text="Initializing...", style="yellow")
+        return Panel(
+            Align.center(spinner),
+            title=f"[b]{state.name}[/b]",
+            border_style="yellow",
+            padding=(1, 2),
+        )
+
+    peers_info = Text(
+        f"Peers: {state.connected_peers} ({state.total_peers})",
+        style="bold orange",
+    )
+
+    progress_bar = Progress(
+        TextColumn("0B", style="dim"),
+        BarColumn(bar_width=None, complete_style="green", finished_style="green"),
+        TextColumn(bytes_to_human(state.total_size), style="dim"),
+        expand=True,
+    )
+    progress_bar.add_task(
+        "download",
+        total=state.total_size,
+        completed=state.downloaded_bytes,
+    )
+
+    stats_grid = Table.grid(expand=True)
+    stats_grid.add_column(justify="left", ratio=1)
+    stats_grid.add_column(justify="center", ratio=1)
+    stats_grid.add_column(justify="right", ratio=1)
+
+    speed_text = f"{bytes_to_human(state.download_speed)}/s"
+    percent_text = f"{state.completion_percentage:.1f}%"
+    downloaded_text = f"{bytes_to_human(state.downloaded_bytes)}"
+
+    stats_grid.add_row(
+        Text(f"Speed: {speed_text}", style="blue"),
+        Text(percent_text, style="bold white"),
+        Text(f"Downloaded: {downloaded_text}", style="magenta"),
+    )
+
+    ui_group = Group(
+        peers_info,
+        Padding(progress_bar, (1, 0)),
+        stats_grid,
+    )
+
+    return Panel(
+        ui_group,
+        title=f"[b]{state.name}[/b]",
+        border_style="green",
+        padding=(1, 2),
+    )
+
 
 async def main() -> None:
     parser = ArgumentParser(prog="PTorrent")
@@ -115,6 +173,8 @@ async def main() -> None:
         with Live(
             generate_ui(torrent_manager.state),
             refresh_per_second=10,
+            console=console,
+            screen=True,
         ) as live:
             while not manager_task.done():
                 live.update(generate_ui(torrent_manager.state))
@@ -122,7 +182,8 @@ async def main() -> None:
 
             if manager_task.exception():
                 console.print(
-                    f"[bold red]Error:[/bold red] {manager_task.exception()}",
+                    f"Error: {manager_task.exception()}",
+                    style="bold red",
                 )
 
 
