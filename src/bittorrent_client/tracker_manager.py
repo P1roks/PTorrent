@@ -63,9 +63,9 @@ class TrackerManager:
         self.torrent = torrent
         self.peer_id = peer_id
         self.left = torrent.info.length
-        self.trackers = self.__get_tracker_urls()
+        self.trackers = self._get_tracker_urls()
 
-    def __get_tracker_urls(self) -> list[str]:
+    def _get_tracker_urls(self) -> list[str]:
         urls = set()
 
         if self.torrent.announce_list is not None:
@@ -78,7 +78,7 @@ class TrackerManager:
 
         return [u for u in urls if u.startswith(("http", "udp"))]
 
-    def __parse_compact_peers(self, peers_blob: bytes) -> list[tuple[str, int]]:
+    def _parse_compact_peers(self, peers_blob: bytes) -> list[tuple[str, int]]:
         try:
             parsed_data = PeersList.parse(peers_blob)
             if parsed_data is not None:
@@ -89,7 +89,7 @@ class TrackerManager:
             return []
 
     # Some functions are better as unbroken monoliths
-    async def __request_http_tracker(
+    async def _request_http_tracker(
         self,
         tracker_url: str,
         downloaded: int,
@@ -208,7 +208,7 @@ class TrackerManager:
             if b"peers" in response_dict:
                 raw_peers = response_dict[b"peers"]
                 if isinstance(raw_peers, bytes):
-                    return self.__parse_compact_peers(raw_peers)
+                    return self._parse_compact_peers(raw_peers)
 
             self.logger.warning(
                 "Tracker response from '%s' has no peers or failure reason",
@@ -224,7 +224,7 @@ class TrackerManager:
             return []
 
     # Some functions are better as unbroken monoliths
-    async def __request_udp_tracker(
+    async def _request_udp_tracker(
         self,
         url: str,
         downloaded: int,
@@ -265,7 +265,7 @@ class TrackerManager:
                     "tx_id": tx_id,
                 },
             )
-            resp = await self.__retry_udp_request(
+            resp = await self._retry_udp_request(
                 url,
                 transport,
                 protocol,
@@ -299,7 +299,7 @@ class TrackerManager:
                     "port": 6881,
                 },
             )
-            ann_resp = await self.__retry_udp_request(
+            ann_resp = await self._retry_udp_request(
                 url,
                 transport,
                 protocol,
@@ -325,7 +325,7 @@ class TrackerManager:
             if transport is not None:
                 transport.close()
 
-    async def __retry_udp_request(
+    async def _retry_udp_request(
         self,
         url: str,
         transport: asyncio.DatagramTransport,
@@ -355,7 +355,7 @@ class TrackerManager:
         self.logger.warning("UDP request to '%s' failed after multiple retries", url)
         return None
 
-    async def __request_single_tracker(
+    async def _request_single_tracker(
         self,
         url: str,
         downloaded: int,
@@ -364,14 +364,14 @@ class TrackerManager:
         event: Event,
     ) -> list[tuple[str, int]]:
         if url.startswith("udp://"):
-            return await self.__request_udp_tracker(
+            return await self._request_udp_tracker(
                 url,
                 downloaded,
                 left,
                 uploaded,
                 event,
             )
-        return await self.__request_http_tracker(url, downloaded, left, uploaded, event)
+        return await self._request_http_tracker(url, downloaded, left, uploaded, event)
 
     async def get_all_peers(
         self,
@@ -381,7 +381,7 @@ class TrackerManager:
         event: Event,
     ) -> list[tuple[str, int]]:
         tasks = [
-            self.__request_single_tracker(url, downloaded, left, uploaded, event)
+            self._request_single_tracker(url, downloaded, left, uploaded, event)
             for url in self.trackers
         ]
 

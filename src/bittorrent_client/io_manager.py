@@ -56,10 +56,10 @@ class IOManager:
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(
             self.executor,
-            partial(self.__write_piece_blocking, index, data),
+            partial(self._write_piece_blocking, index, data),
         )
 
-    def __write_piece_blocking(self, index: int, data: bytes) -> None:
+    def _write_piece_blocking(self, index: int, data: bytes) -> None:
         standard_piece_length = self.pieces_info.pieces[0].length
         piece_begin = index * standard_piece_length
         piece_end = piece_begin + self.pieces_info.pieces[index].length
@@ -145,7 +145,7 @@ class IOManager:
         loop = asyncio.get_running_loop()
         fetched_bytes = await loop.run_in_executor(
             self.executor,
-            partial(self.__fetch_block_blocking, index, fetched_begin, fetched_length),
+            partial(self._fetch_block_blocking, index, fetched_begin, fetched_length),
         )
         self.cached_reads.append(
             ((index, fetched_begin, fetched_length), fetched_bytes),
@@ -157,7 +157,7 @@ class IOManager:
         offset = begin - fetched_begin
         return fetched_bytes[offset : offset + length]
 
-    def __fetch_block_blocking(self, index: int, begin: int, length: int) -> bytes:
+    def _fetch_block_blocking(self, index: int, begin: int, length: int) -> bytes:
         standard_piece_length = self.pieces_info.pieces[0].length
         # only the last piece can be shorter
         block_begin = standard_piece_length * index + begin

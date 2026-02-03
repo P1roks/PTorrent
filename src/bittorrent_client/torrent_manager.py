@@ -17,7 +17,7 @@ class TorrentManager:
 
         self.torrent = torrent
         self.info_hash = self.torrent.info_hash
-        self.peer_id = TorrentManager.__generate_peer_id()
+        self.peer_id = TorrentManager._generate_peer_id()
 
         self.pieces_info = Pieces.from_hashes(
             hashes=self.torrent.info.pieces,
@@ -39,8 +39,8 @@ class TorrentManager:
             self.pieces_info,
             self.peer_id,
             self.info_hash,
-            self.__on_worker_finished_piece,
-            self.__on_worker_failed_piece,
+            self._on_worker_finished_piece,
+            self._on_worker_failed_piece,
             self.io_manager.fetch_block,
             self.state.set_total_and_connected_peer_count,
         )
@@ -59,14 +59,14 @@ class TorrentManager:
         # would be incorrent, since the program later relies on the files existence
         self.io_manager.initialize_files()
 
-        await self.__tracker_request()
+        await self._tracker_request()
 
         self.state.status = TorrentStatus.DOWNLOADING
 
         try:
             # run functions concurrently
             await asyncio.gather(
-                self.__download_logic_loop(),
+                self._download_logic_loop(),
                 self.peers_manager.manage_connections_loop(),
             )
         except Exception as e:
@@ -78,7 +78,7 @@ class TorrentManager:
         self.logger.info("Stopping TorrentManager")
         await self.peers_manager.stop_all()
 
-    async def __tracker_request(self) -> None:
+    async def _tracker_request(self) -> None:
         try:
             self.logger.info("Requesting peers from tracker")
 
@@ -108,7 +108,7 @@ class TorrentManager:
         except Exception:
             self.logger.exception("Error in tracker announce request")
 
-    async def __download_logic_loop(self) -> None:
+    async def _download_logic_loop(self) -> None:
         while self.is_running:
             try:
                 if not self.missing_pieces:
@@ -155,7 +155,7 @@ class TorrentManager:
                 self.logger.exception("Error in download logic loop")
                 await asyncio.sleep(5)
 
-    def __on_worker_failed_piece(self, index: int) -> None:
+    def _on_worker_failed_piece(self, index: int) -> None:
         self.logger.debug("Worker failed piece %d", index)
 
         if index in self.ongoing_pieces:
@@ -165,7 +165,7 @@ class TorrentManager:
         # reset piece
         piece.blocks_status = [BlockStatus.MISSING] * len(piece.blocks_status)
 
-    async def __on_worker_finished_piece(self, index: int, data: bytes) -> None:
+    async def _on_worker_finished_piece(self, index: int, data: bytes) -> None:
         self.logger.debug("Worker finished piece %d", index)
         await self.io_manager.write_piece(index, data)
         self.state.downloaded_bytes += len(data)
@@ -183,5 +183,5 @@ class TorrentManager:
             self.peers_manager.broadcast_have(index)
 
     @staticmethod
-    def __generate_peer_id() -> str:
+    def _generate_peer_id() -> str:
         return f"-PT0001-{random.randint(100000000000, 999999999999)}"
