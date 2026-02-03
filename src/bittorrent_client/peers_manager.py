@@ -17,7 +17,7 @@ class PeersManager:
         on_worker_finished_piece: Callable[[int, bytes], Awaitable[None]],
         on_worker_failed_piece: Callable[[int], None],
         on_block_requested: Callable[[int, int, int], Awaitable[bytes | None]],
-        set_total_and_connected_peer_count: Callable[[int, int], None]
+        set_total_and_connected_peer_count: Callable[[int, int], None],
     ) -> None:
         self.pieces = pieces
         self.workers: list[Worker] = []
@@ -52,7 +52,7 @@ class PeersManager:
 
         self.__set_total_and_connected_peer_count(
             active_count + pending_count,
-            active_count
+            active_count,
         )
 
         if slots_needed <= 0:
@@ -60,7 +60,9 @@ class PeersManager:
 
         self.logger.debug(
             "Connected workers=%d, Pending=%d Connecting to %d new peers",
-            active_count, pending_count, slots_needed,
+            active_count,
+            pending_count,
+            slots_needed,
         )
 
         for _ in range(slots_needed):
@@ -87,7 +89,7 @@ class PeersManager:
             connected = await self.start_worker(peer_ip, peer_port)
             if not connected:
                 self.candidate_peers.put_nowait(peer)
-        except Exception: # noqa: BLE001 just to be sure
+        except Exception:  # noqa: BLE001 just to be sure
             self.candidate_peers.put_nowait(peer)
         finally:
             self.pending_peers.discard(peer)
