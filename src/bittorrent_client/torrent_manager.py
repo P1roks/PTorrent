@@ -5,14 +5,10 @@ from pathlib import Path
 
 from bittorrent_client.io_manager import IOManager
 from bittorrent_client.peers_manager import PeersManager
-from bittorrent_client.pieces_handler import Pieces, BlockStatus
+from bittorrent_client.pieces_handler import BlockStatus, Pieces
 from bittorrent_client.torrent import Torrent
+from bittorrent_client.torrent_state import TorrentState, TorrentStatus
 from bittorrent_client.tracker_manager import Event, TrackerManager
-
-logging.basicConfig(
-    level=logging.DEBUG,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
 
 
 class TorrentManager:
@@ -30,6 +26,9 @@ class TorrentManager:
         )
         self.total_pieces = len(self.pieces_info.pieces)
 
+        self.state = TorrentState(
+            total_size=self.pieces_info.length,
+        )
         self.io_manager = IOManager(
             download_path,
             self.pieces_info,
@@ -43,6 +42,7 @@ class TorrentManager:
             self.__on_worker_finished_piece,
             self.__on_worker_failed_piece,
             self.io_manager.fetch_block,
+            self.state.set_total_and_connected_peer_count,
         )
 
         self.is_running = False
@@ -60,6 +60,8 @@ class TorrentManager:
         self.io_manager.initialize_files()
 
         await self.__tracker_request()
+
+        self.state.status = TorrentStatus.DOWNLOADING
 
         try:
             # run functions concurrently
@@ -115,7 +117,8 @@ class TorrentManager:
                     continue
 
                 piece_idx = self.peers_manager.get_rarest_missing_piece(
-                    self.missing_pieces, self.ongoing_pieces
+                    self.missing_pieces,
+                    self.ongoing_pieces,
                 )
                 if piece_idx is None:
                     self.logger.debug("No pieces to download")
@@ -125,7 +128,8 @@ class TorrentManager:
                 worker = self.peers_manager.find_worker_for_piece(piece_idx)
                 if not worker:
                     self.logger.debug(
-                        "No free workers have the rarest piece %d", piece_idx
+                        "No free workers have the rarest piece %d",
+                        piece_idx,
                     )
                     await asyncio.sleep(1)
                     continue
@@ -133,7 +137,9 @@ class TorrentManager:
                 try:
                     self.ongoing_pieces.add(piece_idx)
                     self.logger.debug(
-                        "Assigning Piece %d to %s", piece_idx, worker.peer_ip
+                        "Assigning Piece %d to %s",
+                        piece_idx,
+                        worker.peer_ip,
                     )
                     await worker.assign_piece(piece_idx)
                 except Exception:
@@ -151,7 +157,7 @@ class TorrentManager:
 
     def __on_worker_failed_piece(self, index: int) -> None:
         self.logger.debug("Worker failed piece %d", index)
-        
+
         if index in self.ongoing_pieces:
             self.ongoing_pieces.remove(index)
 
@@ -162,6 +168,7 @@ class TorrentManager:
     async def __on_worker_finished_piece(self, index: int, data: bytes) -> None:
         self.logger.debug("Worker finished piece %d", index)
         await self.io_manager.write_piece(index, data)
+        self.state.downloaded_bytes += len(data)
 
         if index in self.ongoing_pieces:
             self.ongoing_pieces.remove(index)
@@ -178,4 +185,3 @@ class TorrentManager:
     @staticmethod
     def __generate_peer_id() -> str:
         return f"-PT0001-{random.randint(100000000000, 999999999999)}"
-

@@ -1,10 +1,10 @@
 import asyncio
+import logging
 import random
 import ssl
 import urllib.parse
+from collections.abc import Callable
 from enum import Enum
-from typing import Callable
-import logging
 
 from construct import ConstructError, Container
 
@@ -17,6 +17,7 @@ from bittorrent_client.structs import (
     UDPConnectResp,
 )
 from bittorrent_client.torrent import Torrent
+
 
 class UDPTrackerParameters:
     UDP_CONNECTION_ID = 0x41727101980
@@ -83,8 +84,8 @@ class TrackerManager:
             if parsed_data is not None:
                 return [(p.ip, p.port) for p in parsed_data]
             return []
-        except ConstructError as e:
-            self.logger.error("Construct parsing error: %s", e)
+        except ConstructError:
+            self.logger.exception("Construct parsing error")
             return []
 
     # Some functions are better as unbroken monoliths
@@ -127,7 +128,10 @@ class TrackerManager:
                     timeout=5.0,
                 )
             except TimeoutError:
-                self.logger.warning("Open connection to '%s' has timed out", tracker_url)
+                self.logger.warning(
+                    "Open connection to '%s' has timed out",
+                    tracker_url,
+                )
                 return []
             except (OSError, ssl.SSLError) as e:
                 self.logger.warning("Open connection to '%s' error: %s", tracker_url, e)
@@ -152,17 +156,27 @@ class TrackerManager:
                         break
                     data += chunk
                 except TimeoutError:
-                    self.logger.warning("Read request from '%s' has timed out", tracker_url)
+                    self.logger.warning(
+                        "Read request from '%s' has timed out",
+                        tracker_url,
+                    )
                     break
                 except (ConnectionResetError, ConnectionAbortedError, OSError) as e:
-                    self.logger.warning("Read request from '%s' error: %s", tracker_url, e)
+                    self.logger.warning(
+                        "Read request from '%s' error: %s",
+                        tracker_url,
+                        e,
+                    )
                     break
 
             writer.close()
             await writer.wait_closed()
 
             if b"\r\n\r\n" not in data:
-                self.logger.warning("Incomplete HTTP response from tracker '%s'", tracker_url)
+                self.logger.warning(
+                    "Incomplete HTTP response from tracker '%s'",
+                    tracker_url,
+                )
                 return []
 
             header_end = data.index(b"\r\n\r\n") + 4
@@ -202,8 +216,11 @@ class TrackerManager:
             )
             return []
         # last resort check, application can't crash
-        except Exception as e:  # noqa: BLE001
-            self.logger.exception("Unexpected error for tracker '%s': %s", tracker_url, e)
+        except Exception:
+            self.logger.exception(
+                "Unexpected error for tracker '%s'",
+                tracker_url,
+            )
             return []
 
     # Some functions are better as unbroken monoliths
@@ -242,10 +259,18 @@ class TrackerManager:
             tx_id = random.getrandbits(32)
 
             conn_req = UDPConnectReq.build(
-                {"conn_id": UDPTrackerParameters.UDP_CONNECTION_ID, "action": 0, "tx_id": tx_id}
+                {
+                    "conn_id": UDPTrackerParameters.UDP_CONNECTION_ID,
+                    "action": 0,
+                    "tx_id": tx_id,
+                },
             )
             resp = await self.__retry_udp_request(
-                url, transport, protocol, conn_req, UDPConnectResp.parse
+                url,
+                transport,
+                protocol,
+                conn_req,
+                UDPConnectResp.parse,
             )
 
             if resp is None:
@@ -275,7 +300,11 @@ class TrackerManager:
                 },
             )
             ann_resp = await self.__retry_udp_request(
-                url, transport, protocol, ann_req, UDPAnnounceResp.parse
+                url,
+                transport,
+                protocol,
+                ann_req,
+                UDPAnnounceResp.parse,
             )
 
             if ann_resp is None:
@@ -289,8 +318,8 @@ class TrackerManager:
 
             return [(p.ip, p.port) for p in ann_resp.peers]
         # last resort check, application can't crash
-        except Exception as e:  # noqa: BLE001
-            self.logger.exception("Unexpected error for tracker '%s': %s", url, e)
+        except Exception:
+            self.logger.exception("Unexpected error for tracker '%s'", url)
             return []
         finally:
             if transport is not None:
@@ -308,13 +337,20 @@ class TrackerManager:
             try:
                 transport.sendto(req)
                 return resp_parser(
-                    await asyncio.wait_for(protocol.packets.get(), timeout=UDPTrackerParameters.UDP_TIMEOUT)
+                    await asyncio.wait_for(
+                        protocol.packets.get(),
+                        timeout=UDPTrackerParameters.UDP_TIMEOUT,
+                    ),
                 )
             except TimeoutError:
                 self.logger.warning("UDP request to '%s' timed out, retrying", url)
                 continue
             except ConstructError as e:
-                self.logger.warning("UDP response parse error for tracker '%s': %s", url, e)
+                self.logger.warning(
+                    "UDP response parse error for tracker '%s': %s",
+                    url,
+                    e,
+                )
                 return None
         self.logger.warning("UDP request to '%s' failed after multiple retries", url)
         return None
